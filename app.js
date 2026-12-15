@@ -59,7 +59,7 @@ async function apiPost(action, payload, session) {
     redirect: "follow",
   });
   const data = await response.json();
-  if (data && data.ok === false) throw new Error(data.error || "The warehouse rejected that.");
+  if (data && data.ok === false && !data.needsPin) throw new Error(data.error || "The warehouse rejected that.");
   return data;
 }
 
@@ -126,11 +126,11 @@ function renderSignIn() {
     <div class="toprow"><span></span><button class="iconbtn" data-act="settings" aria-label="Settings">⚙</button></div>
     <img class="logo" src="logo.png" alt="Blackstar Building Group">
     <h1>Warehouse Tracker for Employees</h1>
-    <p class="muted">Enter your employee number.</p>
+    <p class="muted">${state.snapshot ? "Enter your employee number." : "Syncing the roster…"}</p>
     <div class="digits">${shown || "–––"}</div>
     ${state.error ? `<p class="danger">${esc(state.error)}</p>` : ""}
     ${keypad("digits")}
-    <button class="primary" data-act="signin" ${shown ? "" : "disabled"}>Sign In</button>
+    <button class="primary" data-act="signin" ${shown && state.snapshot ? "" : "disabled"}>Sign In</button>
   </section>`;
 }
 
