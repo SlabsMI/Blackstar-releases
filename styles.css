@@ -137,9 +137,22 @@ dialog::backdrop { background: rgba(15, 23, 42, 0.35); }
   border-radius: 10px;
   padding: 0 12px;
 }
-.cert-row img { width: 40px; height: 28px; object-fit: contain; flex: 0 0 40px; }
+.cert-row .logo-tile {
+  flex: 0 0 40px;
+  width: 40px;
+  height: 32px;
+  box-sizing: border-box;
+  background: #fff;
+  border: 1px solid #000;
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px;
+}
+.cert-row .logo-tile img { width: 100%; height: 100%; object-fit: contain; display: block; }
 .cert-row strong { font-size: 16px; font-weight: 650; }
 .cert-row .mark { margin-left: auto; font-size: 12px; font-weight: 700; color: var(--good); }
 .cert-row.needed strong { color: #94a3b8; }
 .cert-row.needed .mark { color: var(--muted); font-weight: 600; }
-.cert-row img.needed { filter: grayscale(1) brightness(1.7); opacity: 0.4; }
+.cert-row.needed .logo-tile img { filter: grayscale(1); opacity: 0.55; }
