@@ -2,10 +2,10 @@ import {
   WEB_APP_URL, SEP, typedDigits, matchEmployee, signInError, canChangeStock, parseSnapshot,
   visibleTools, statusLabel, isMine, isBroken, stockLabel, assignedUnit, jobsiteError,
   checkoutPayload, returnPayload, logPayload, envelope, todaySheetDate, requestFormError,
-  isUpcoming, formatQuantity,
+  isUpcoming, formatQuantity, parseCerts, certsUnavailable,
 } from "./logic.js";
 
-const VERSION = "1.0.15";
+const VERSION = "1.0.16";
 const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "C", "0", "⌫"];
 const state = {
   screen: "signin",
@@ -32,6 +32,7 @@ const state = {
   openRequest: null,
   draft: { jobsite: "", custom: "", date: "", method: "Pickup", notes: "", items: [] },
   picker: null,
+  certs: null,
 };
 
 function loadSession() {
@@ -95,11 +96,31 @@ async function refresh() {
   try {
     applyPull(await apiGet("pull"));
     if (state.session?.role === "foreman" && state.session.token) await loadRequests();
+    if (state.session) await loadCerts();
   } catch (error) {
     state.banner = error.message || "Can't reach the warehouse.";
   } finally {
     state.refreshing = false;
     render();
+  }
+}
+
+async function loadCerts() {
+  if (!state.session) {
+    state.certs = null;
+    return;
+  }
+  try {
+    const data = await apiPost("employeeCerts", { employeeNumber: state.session.number });
+    state.certs = parseCerts(data);
+  } catch (error) {
+    const message = error.message || "Couldn't load certs.";
+    state.certs = {
+      unavailable: certsUnavailable(message),
+      error: certsUnavailable(message) ? "Certs not available yet" : message,
+      name: "",
+      certs: [],
+    };
   }
 }
 
@@ -208,6 +229,24 @@ function consumableCards() {
   return html;
 }
 
+function certCards() {
+  const certs = state.certs;
+  if (!certs) return `<p class="muted" style="padding:16px">Loading certs…</p>`;
+  if (certs.unavailable || certs.error === "Certs not available yet") {
+    return `<p class="muted" style="padding:16px">Certs not available yet</p>`;
+  }
+  if (certs.error) return `<p class="danger" style="padding:16px">${esc(certs.error)}</p>`;
+  const earned = certs.certs.filter((item) => item.earned).length;
+  const total = certs.certs.length;
+  const width = total ? Math.round((earned / total) * 100) : 0;
+  return `<div class="screen" style="padding-bottom:0">
+    <h1>${esc(certs.name || state.session.name)}</h1>
+    <p style="margin:0;font-weight:700">${earned} of ${total} certs</p>
+  </div>
+  <div class="bar"><span style="width:${width}%"></span></div>
+  ${certs.certs.map((item) => `<article class="card cert ${item.earned ? "" : "needed"}"><img class="${item.earned ? "" : "needed"}" src="logo.png" alt=""><div class="grow"><strong>${esc(item.name)}</strong></div></article>`).join("")}`;
+}
+
 function requestCards() {
   const today = new Date().toISOString().slice(0, 10);
   const rows = state.requests || [];
@@ -268,7 +307,7 @@ function renderApp() {
   const session = state.session;
   const write = canChangeStock(session);
   const title = `${session.name}${SEP}#${session.number}${SEP}${session.role === "foreman" ? "Foreman" : "Employee"}`;
-  const body = state.tab === "tools" ? toolCards() : state.tab === "consumables" ? consumableCards() : requestCards();
+  const body = state.tab === "tools" ? toolCards() : state.tab === "consumables" ? consumableCards() : state.tab === "certs" ? certCards() : requestCards();
   return `<header class="header"><div class="header-row"><div>
       <p class="kicker">BLACKSTAR EMPLOYEES</p>
       <h2>${esc(title)}</h2>
@@ -282,6 +321,7 @@ function renderApp() {
   <nav class="nav">
     <button type="button" data-tab="tools" class="${state.tab === "tools" ? "on" : ""}">Tools</button>
     <button type="button" data-tab="consumables" class="${state.tab === "consumables" ? "on" : ""}">Consumables</button>
+    <button type="button" data-tab="certs" class="${state.tab === "certs" ? "on" : ""}">Certs</button>
     ${write ? `<button type="button" data-tab="requests" class="${state.tab === "requests" ? "on" : ""}">Requests<span class="badge">FOREMAN</span></button>` : ""}
   </nav>`;
 }
@@ -391,6 +431,7 @@ async function signIn() {
   state.screen = "app";
   state.digits = "";
   render();
+  loadCerts().then(render);
 }
 
 async function finishPin() {
@@ -427,6 +468,7 @@ async function finishPin() {
     state.screen = "app";
     state.pending = null;
     await loadRequests().catch(() => {});
+    await loadCerts().catch(() => {});
   } catch (error) {
     state.error = error.message || "Couldn't sign in.";
   } finally {
@@ -502,7 +544,7 @@ document.addEventListener("click", async (event) => {
   if (act === "pin-next") finishPin();
   if (act === "refresh") refresh();
   if (act === "reload") location.reload();
-  if (act === "signout") { saveSession(null); state.screen = "signin"; state.settings = false; state.tab = "tools"; render(); }
+  if (act === "signout") { saveSession(null); state.certs = null; state.screen = "signin"; state.settings = false; state.tab = "tools"; render(); }
   if (event.target.dataset.filter) { state.filter = event.target.dataset.filter; render(); }
   if (event.target.dataset.tab) { state.tab = event.target.dataset.tab; state.query = ""; render(); }
   if (event.target.dataset.reqmode) { state.requestMode = event.target.dataset.reqmode; state.openRequest = null; render(); }

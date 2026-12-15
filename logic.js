@@ -358,6 +358,20 @@ export function parseSnapshot(data) {
   };
 }
 
+export function certsUnavailable(message) {
+  return /unknown action/i.test(String(message || ""));
+}
+
+export function parseCerts(data) {
+  if (!data || data.ok === false) {
+    const error = data?.error || "Couldn't load certs.";
+    if (certsUnavailable(error)) return { unavailable: true, name: "", certs: [], error: "Certs not available yet" };
+    return { unavailable: false, name: "", certs: [], error };
+  }
+  const certs = (data.certs || []).map((item) => ({ name: String(item.name || "").trim(), earned: item.earned === true })).filter((item) => item.name);
+  return { unavailable: false, name: data.name || "", certs, error: "" };
+}
+
 export function requestFormError(jobsite, neededBy, itemCount, today) {
   const site = jobsiteError(jobsite);
   if (site) return site;
