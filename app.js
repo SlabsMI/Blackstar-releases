@@ -5,7 +5,7 @@ import {
   isUpcoming, formatQuantity, parseCerts, certsUnavailable,
 } from "./logic.js";
 
-const VERSION = "1.0.16";
+const VERSION = "1.0.17";
 const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "C", "0", "⌫"];
 const state = {
   screen: "signin",
@@ -236,15 +236,21 @@ function certCards() {
     return `<p class="muted" style="padding:16px">Certs not available yet</p>`;
   }
   if (certs.error) return `<p class="danger" style="padding:16px">${esc(certs.error)}</p>`;
-  const earned = certs.certs.filter((item) => item.earned).length;
+  const earnedRows = certs.certs.filter((item) => item.earned);
+  const neededRows = certs.certs.filter((item) => !item.earned);
+  const earned = earnedRows.length;
   const total = certs.certs.length;
-  const width = total ? Math.round((earned / total) * 100) : 0;
-  return `<div class="screen" style="padding-bottom:0">
-    <h1>${esc(certs.name || state.session.name)}</h1>
-    <p style="margin:0;font-weight:700">${earned} of ${total} certs</p>
-  </div>
-  <div class="bar"><span style="width:${width}%"></span></div>
-  ${certs.certs.map((item) => `<article class="card cert ${item.earned ? "" : "needed"}"><img class="${item.earned ? "" : "needed"}" src="logo.png" alt=""><div class="grow"><strong>${esc(item.name)}</strong></div></article>`).join("")}`;
+  const width = total ? (earned / total) * 100 : 0;
+  const row = (item) => `<article class="cert-row ${item.earned ? "" : "needed"}"><img class="${item.earned ? "" : "needed"}" src="logo.png" alt=""><strong>${esc(item.name)}</strong><span class="mark">${item.earned ? "Earned" : "Needed"}</span></article>`;
+  return `<section class="cert-summary">
+    <h2>${esc(certs.name || state.session.name)}</h2>
+    <p class="count">${earned} of ${total}</p>
+    <p class="label">certs earned</p>
+    ${total > 0 && earned === total ? `<p class="all">All certs earned</p>` : ""}
+    <div class="bar" role="progressbar" aria-valuenow="${earned}" aria-valuemax="${total}"><span style="width:${width}%"></span></div>
+  </section>
+  ${earnedRows.length ? `<div class="cert-section">Earned</div>${earnedRows.map(row).join("")}` : ""}
+  ${neededRows.length ? `<div class="cert-section">Still needed</div>${neededRows.map(row).join("")}` : ""}`;
 }
 
 function requestCards() {
