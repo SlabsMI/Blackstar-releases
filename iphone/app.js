@@ -2,10 +2,10 @@ import {
   WEB_APP_URL, SEP, typedDigits, matchEmployee, signInError, canChangeStock, parseSnapshot,
   visibleTools, statusLabel, isMine, isBroken, isWarehouse, showCheckedOut, displayJobsite, stockLabel, assignedUnit, jobsiteError,
   checkoutPayload, returnPayload, logPayload, envelope, todaySheetDate, requestFormError,
-  isUpcoming, formatQuantity, parseCerts, certsUnavailable, parseLeaderboard, previewCertLeaderboard, rankCertLeaderboard,
-} from "./logic.js?v=1.0.21";
+  isUpcoming, formatQuantity, parseCerts, certsUnavailable, parseLeaderboard, rankCertLeaderboard,
+} from "./logic.js?v=1.0.22";
 
-const VERSION = "1.0.21";
+const VERSION = "1.0.22";
 const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "C", "0", "⌫"];
 const state = {
   screen: "signin",
@@ -35,7 +35,7 @@ const state = {
   certs: null,
   certView: "mine",
   leaderboard: [],
-  leaderboardPreview: false,
+  leaderboardError: "",
 };
 
 function loadSession() {
@@ -132,18 +132,17 @@ async function loadCerts() {
 async function loadLeaderboard() {
   if (!state.session) {
     state.leaderboard = [];
-    state.leaderboardPreview = false;
+    state.leaderboardError = "";
     return;
   }
   try {
     const data = await apiPost("certLeaderboard", {});
     const parsed = parseLeaderboard(data);
-    state.leaderboard = parsed.preview ? previewCertLeaderboard() : parsed.people;
-    state.leaderboardPreview = parsed.preview;
+    state.leaderboard = parsed.people;
+    state.leaderboardError = parsed.error || "";
   } catch (error) {
-    if (!certsUnavailable(error.message)) return;
-    state.leaderboard = previewCertLeaderboard();
-    state.leaderboardPreview = true;
+    state.leaderboard = [];
+    state.leaderboardError = "Couldn't load crew progress";
   }
 }
 
@@ -293,7 +292,10 @@ function leaderboardHtml() {
       <div class="lb-badges">${badges}</div>
     </article>`;
   }).join("");
-  return `${certSwitch()}<p class="muted lb-note">Crew Progress${state.leaderboardPreview ? " · Preview data" : ""}</p>${rows || `<p class="muted" style="padding:0 16px">No certs to rank yet.</p>`}`;
+  const note = state.leaderboardError
+    ? `<p class="danger" style="padding:0 16px">${esc(state.leaderboardError)}</p>`
+    : (rows || `<p class="muted" style="padding:0 16px">No certs to rank yet.</p>`);
+  return `${certSwitch()}<p class="muted lb-note">Crew Progress</p>${note}`;
 }
 
 function certCards() {

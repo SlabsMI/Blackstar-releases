@@ -377,42 +377,6 @@ export function certsUnavailable(message) {
   return /unknown action/i.test(String(message || ""));
 }
 
-const PREVIEW_CERT_NAMES = ["Doors", "Cabinets", "Blocking", "Accessories", "Trim"];
-
-function previewPerson(number, name, marks) {
-  return {
-    number,
-    name,
-    certs: PREVIEW_CERT_NAMES.map((certName, index) => ({ name: certName, earned: marks[index] === "1" })),
-  };
-}
-
-/** Demo stand-in until the warehouse adds certLeaderboard. Names and checks match the Certs sheet. */
-export function previewCertLeaderboard() {
-  return [
-    previewPerson("001", "Andy Kreps", "11111"),
-    previewPerson("004", "Cody Dalenberg", "00000"),
-    previewPerson("008", "Dylan Spedowski", "11111"),
-    previewPerson("010", "Ken Ruid", "00000"),
-    previewPerson("002", "Aiden Gill", "11000"),
-    previewPerson("003", "Cameron Mouland", "00000"),
-    previewPerson("005", "Da'ieon Gant", "00000"),
-    previewPerson("006", "Dan Ruid", "00000"),
-    previewPerson("007", "Doug Houseman", "10101"),
-    previewPerson("009", "Joel Carter", "11001"),
-    previewPerson("011", "Landon Jones", "11000"),
-    previewPerson("012", "Mark Van Schagen", "11111"),
-    previewPerson("013", "Seth Baglia", "11111"),
-    previewPerson("014", "Jeff Schwartz", "10100"),
-    previewPerson("015", "Jesse Bliss", "10000"),
-    previewPerson("016", "Dillon Tanis", "00000"),
-    previewPerson("017", "Carter Dethloff", "00000"),
-    previewPerson("018", "Phillip Nichols", "00000"),
-    previewPerson("019", "Doston Jabborov", "00000"),
-    previewPerson("020", "Santiago Chavaria-Stark", "10001"),
-  ];
-}
-
 export function rankCertLeaderboard(people) {
   return [...(people || [])].sort((a, b) => {
     const earned = (person) => (person.certs || []).filter((cert) => cert.earned).length;
@@ -431,9 +395,7 @@ export function rankCertLeaderboard(people) {
 
 export function parseLeaderboard(data) {
   if (!data || data.ok === false) {
-    const error = data?.error || "Couldn't load crew progress.";
-    if (certsUnavailable(error)) return { unavailable: true, people: previewCertLeaderboard(), preview: true, error: "" };
-    return { unavailable: false, people: [], preview: false, error };
+    return { people: [], error: "Couldn't load crew progress." };
   }
   const people = (data.people || []).map((person) => ({
     number: String(person.number || "").trim(),
@@ -443,7 +405,7 @@ export function parseLeaderboard(data) {
       earned: item.earned === true,
     })).filter((item) => item.name),
   })).filter((person) => person.name);
-  return { unavailable: false, people, preview: false, error: "" };
+  return { people, error: "" };
 }
 
 export function parseCerts(data) {
