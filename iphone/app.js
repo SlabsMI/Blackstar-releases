@@ -2,10 +2,10 @@ import {
   WEB_APP_URL, SEP, typedDigits, matchEmployee, signInError, canChangeStock, parseSnapshot,
   visibleTools, statusLabel, isMine, isBroken, isWarehouse, showCheckedOut, displayJobsite, stockLabel, assignedUnit, jobsiteError,
   checkoutPayload, returnPayload, logPayload, envelope, todaySheetDate, requestFormError,
-  isUpcoming, formatQuantity, parseCerts, certsUnavailable, parseLeaderboard, rankCertLeaderboard,
-} from "./logic.js?v=1.0.23";
+  isUpcoming, formatQuantity, parseCerts, certsUnavailable, parseLeaderboard, rankCertLeaderboard, crewHistoryStep,
+} from "./logic.js?v=1.0.24";
 
-const VERSION = "1.0.23";
+const VERSION = "1.0.24";
 const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "C", "0", "⌫"];
 const state = {
   screen: "signin",
@@ -272,6 +272,54 @@ function certSwitch() {
     <button type="button" data-certview="board" class="${board ? "on" : ""}">Crew Progress</button>
   </div>`;
 }
+
+function crewMark() {
+  return history.state && history.state.blackstarCrew;
+}
+
+function applyCrewHistory() {
+  const mark = crewMark();
+  if (mark === "board") {
+    state.certView = "board";
+    state.crewOpen = "";
+  } else if (typeof mark === "string" && mark.startsWith("detail:")) {
+    state.certView = "board";
+    state.crewOpen = mark.slice("detail:".length);
+  } else if (state.certView === "board" || state.crewOpen) {
+    state.certView = "mine";
+    state.crewOpen = "";
+  }
+}
+
+function applyCrewStep(next) {
+  const step = crewHistoryStep(crewMark(), next);
+  if (step.push) history.pushState({ blackstarCrew: step.push }, "");
+  else if (step.replace) history.replaceState({ blackstarCrew: step.replace }, "");
+  else if (step.go) history.go(step.go);
+}
+
+function enterCrewList() {
+  state.certView = "board";
+  state.crewOpen = "";
+  applyCrewStep("board");
+}
+
+function enterCrewDetail(key) {
+  state.certView = "board";
+  state.crewOpen = key;
+  applyCrewStep(`detail:${key}`);
+}
+
+function leaveCrewToMine() {
+  state.certView = "mine";
+  state.crewOpen = "";
+  applyCrewStep("mine");
+}
+
+window.addEventListener("popstate", () => {
+  applyCrewHistory();
+  render();
+});
 
 function sameSignedIn(person) {
   const trim = (value) => String(value || "").trim().replace(/^0+/, "");
@@ -649,9 +697,13 @@ document.addEventListener("click", async (event) => {
   if (act === "reload") location.reload();
   if (act === "signout") { saveSession(null); state.certs = null; state.screen = "signin"; state.settings = false; state.tab = "tools"; render(); }
   if (event.target.dataset.filter) { state.filter = event.target.dataset.filter; render(); }
-  if (event.target.dataset.certview) { state.certView = event.target.dataset.certview; state.crewOpen = ""; render(); }
-  if (act === "crew-open") { state.crewOpen = el.dataset.crew || ""; render(); }
-  if (act === "crew-back") { state.crewOpen = ""; render(); }
+  if (event.target.dataset.certview) {
+    if (event.target.dataset.certview === "board") enterCrewList();
+    else leaveCrewToMine();
+    render();
+  }
+  if (act === "crew-open") { enterCrewDetail(el.dataset.crew || ""); render(); }
+  if (act === "crew-back") { enterCrewList(); render(); }
   if (event.target.dataset.tab) { state.tab = event.target.dataset.tab; state.query = ""; render(); }
   if (event.target.dataset.reqmode) { state.requestMode = event.target.dataset.reqmode; state.openRequest = null; render(); }
   if (act === "checkout") {

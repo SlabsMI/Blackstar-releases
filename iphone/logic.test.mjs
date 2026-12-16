@@ -20,6 +20,7 @@ import {
   parseCerts,
   certsUnavailable,
   rankCertLeaderboard,
+  crewHistoryStep,
   INVALID,
 } from "./logic.js";
 
@@ -85,6 +86,14 @@ const board = rankCertLeaderboard([
 assert.deepEqual(board.map((row) => row.person.name), ["Andy Kreps", "Seth Baglia", "Doug Houseman", "Cody Dalenberg"]);
 assert.equal(board[0].earned, 5);
 assert.equal(board.at(-1).earned, 0);
+assert.deepEqual(crewHistoryStep(null, "board"), { push: "board" });
+assert.deepEqual(crewHistoryStep("board", "board"), { go: 0 });
+assert.deepEqual(crewHistoryStep("board", "detail:007"), { push: "detail:007" });
+assert.deepEqual(crewHistoryStep("detail:007", "detail:007"), { go: 0 });
+assert.deepEqual(crewHistoryStep("detail:007", "detail:012"), { replace: "detail:012" });
+assert.deepEqual(crewHistoryStep("detail:007", "board"), { go: -1 });
+assert.deepEqual(crewHistoryStep("detail:007", "mine"), { go: -2 });
+assert.deepEqual(crewHistoryStep("board", "mine"), { go: -1 });
 assert.equal(visibleTools(snap.tools, "available", "Andy", "").length, 1);
 assert.equal(stockLabel("5 tubes", "tube"), "5 tubes");
 const body = envelope("employeeSaveTool", checkoutPayload(snap.tools[0], "Grand Vin", "Andy Kreps", ""), "session-token");
