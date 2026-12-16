@@ -2,7 +2,7 @@ import {
   WEB_APP_URL, SEP, typedDigits, matchEmployee, signInError, canChangeStock, parseSnapshot,
   visibleTools, statusLabel, isMine, isBroken, isWarehouse, showCheckedOut, displayJobsite, stockLabel, assignedUnit, jobsiteError,
   checkoutPayload, returnPayload, logPayload, envelope, todaySheetDate, requestFormError,
-  isUpcoming, formatQuantity, parseCerts, certsUnavailable,
+  isUpcoming, formatQuantity, parseCerts, certsUnavailable, parseLeaderboard, previewCertLeaderboard, rankCertLeaderboard,
 } from "./logic.js?v=1.0.21";
 
 const VERSION = "1.0.21";
@@ -33,6 +33,9 @@ const state = {
   draft: { jobsite: "", custom: "", date: "", method: "Pickup", notes: "", items: [] },
   picker: null,
   certs: null,
+  certView: "mine",
+  leaderboard: [],
+  leaderboardPreview: false,
 };
 
 function loadSession() {
@@ -113,6 +116,7 @@ async function loadCerts() {
   try {
     const data = await apiPost("employeeCerts", { employeeNumber: state.session.number });
     state.certs = parseCerts(data);
+    await loadLeaderboard();
   } catch (error) {
     const message = error.message || "Couldn't load certs.";
     state.certs = {
@@ -121,6 +125,25 @@ async function loadCerts() {
       name: "",
       certs: [],
     };
+    await loadLeaderboard();
+  }
+}
+
+async function loadLeaderboard() {
+  if (!state.session) {
+    state.leaderboard = [];
+    state.leaderboardPreview = false;
+    return;
+  }
+  try {
+    const data = await apiPost("certLeaderboard", {});
+    const parsed = parseLeaderboard(data);
+    state.leaderboard = parsed.preview ? previewCertLeaderboard() : parsed.people;
+    state.leaderboardPreview = parsed.preview;
+  } catch (error) {
+    if (!certsUnavailable(error.message)) return;
+    state.leaderboard = previewCertLeaderboard();
+    state.leaderboardPreview = true;
   }
 }
 
@@ -242,20 +265,52 @@ function consumableCards() {
   return html;
 }
 
+function certSwitch() {
+  const board = state.certView === "board";
+  return `<div class="seg cert-switch">
+    <button type="button" data-certview="mine" class="${board ? "" : "on"}">Mine</button>
+    <button type="button" data-certview="board" class="${board ? "on" : ""}">Leaderboard</button>
+  </div>`;
+}
+
+function sameSignedIn(person) {
+  const trim = (value) => String(value || "").trim().replace(/^0+/, "");
+  const left = trim(person.number);
+  const right = trim(state.session?.number);
+  if (left && right && left === right) return true;
+  return String(person.name || "").toLowerCase() === String(state.session?.name || "").trim().toLowerCase();
+}
+
+function leaderboardHtml() {
+  const ranked = rankCertLeaderboard(state.leaderboard || []);
+  const rows = ranked.map((row) => {
+    const mine = sameSignedIn(row.person);
+    const width = row.total ? (row.earned / row.total) * 100 : 0;
+    const badges = (row.person.certs || []).map((cert) => `<span class="lb-badge"><img class="${cert.earned ? "" : "needed"}" src="logo.png" alt="${esc(cert.name)}"></span>`).join("");
+    return `<article class="lb-row ${mine ? "me" : ""}">
+      <div class="lb-top"><span class="lb-rank">${row.rank}</span><strong>${esc(row.person.name)}</strong><span class="lb-count">${row.earned}/${row.total}</span></div>
+      <div class="lb-bar" role="progressbar" aria-valuenow="${row.earned}" aria-valuemax="${row.total}"><span style="width:${width}%"></span></div>
+      <div class="lb-badges">${badges}</div>
+    </article>`;
+  }).join("");
+  return `${certSwitch()}<p class="muted lb-note">Everyone${state.leaderboardPreview ? " · Preview data" : ""}</p>${rows || `<p class="muted" style="padding:0 16px">No certs to rank yet.</p>`}`;
+}
+
 function certCards() {
+  if (state.certView === "board") return leaderboardHtml();
   const certs = state.certs;
-  if (!certs) return `<p class="muted" style="padding:16px">Loading certs…</p>`;
+  if (!certs) return `${certSwitch()}<p class="muted" style="padding:16px">Loading certs…</p>`;
   if (certs.unavailable || certs.error === "Certs not available yet") {
-    return `<p class="muted" style="padding:16px">Certs not available yet</p>`;
+    return `${certSwitch()}<p class="muted" style="padding:16px">Certs not available yet</p>`;
   }
-  if (certs.error) return `<p class="danger" style="padding:16px">${esc(certs.error)}</p>`;
+  if (certs.error) return `${certSwitch()}<p class="danger" style="padding:16px">${esc(certs.error)}</p>`;
   const earnedRows = certs.certs.filter((item) => item.earned);
   const neededRows = certs.certs.filter((item) => !item.earned);
   const earned = earnedRows.length;
   const total = certs.certs.length;
   const width = total ? (earned / total) * 100 : 0;
   const row = (item) => `<article class="cert-row ${item.earned ? "" : "needed"}"><span class="logo-tile"><img src="logo.png" alt=""></span><strong>${esc(item.name)}</strong><span class="mark">${item.earned ? "Earned" : "Needed"}</span></article>`;
-  return `<section class="cert-summary">
+  return `${certSwitch()}<section class="cert-summary">
     <h2>${esc(certs.name || state.session.name)}</h2>
     <p class="count">${earned} of ${total}</p>
     <p class="label">certs earned</p>
@@ -570,6 +625,7 @@ document.addEventListener("click", async (event) => {
   if (act === "reload") location.reload();
   if (act === "signout") { saveSession(null); state.certs = null; state.screen = "signin"; state.settings = false; state.tab = "tools"; render(); }
   if (event.target.dataset.filter) { state.filter = event.target.dataset.filter; render(); }
+  if (event.target.dataset.certview) { state.certView = event.target.dataset.certview; render(); }
   if (event.target.dataset.tab) { state.tab = event.target.dataset.tab; state.query = ""; render(); }
   if (event.target.dataset.reqmode) { state.requestMode = event.target.dataset.reqmode; state.openRequest = null; render(); }
   if (act === "checkout") {

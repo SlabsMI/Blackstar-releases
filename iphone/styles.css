@@ -172,3 +172,22 @@ dialog::backdrop { background: rgba(15, 23, 42, 0.35); }
 .cert-row.needed strong { color: #94a3b8; }
 .cert-row.needed .mark { color: var(--muted); font-weight: 600; }
 .cert-row.needed .logo-tile img { filter: grayscale(1); opacity: 0.55; }
+.cert-switch { margin-top: 8px; }
+.lb-note { padding: 0 16px 8px; font-size: 13px; }
+.lb-row {
+  margin: 0 16px 6px; background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px;
+}
+.lb-row.me { background: var(--nav); border-color: var(--accent); }
+.lb-top { display: flex; align-items: center; gap: 8px; }
+.lb-rank { width: 28px; font-weight: 800; font-size: 16px; color: var(--muted); }
+.lb-top strong { flex: 1; font-size: 15px; line-height: 1.2; overflow-wrap: anywhere; }
+.lb-count { font-weight: 800; color: var(--strong); font-size: 14px; }
+.lb-bar { height: 8px; background: #e2e8f0; border-radius: 99px; overflow: hidden; margin: 6px 0; }
+.lb-bar span { display: block; height: 100%; background: var(--accent); }
+.lb-badges { display: flex; gap: 4px; }
+.lb-badge {
+  width: 28px; height: 28px; box-sizing: border-box; background: #fff; border: 1px solid #000; border-radius: 4px;
+  display: flex; align-items: center; justify-content: center; padding: 2px;
+}
+.lb-badge img { width: 100%; height: 100%; object-fit: contain; }
+.lb-badge img.needed { filter: grayscale(1); opacity: 0.45; }

@@ -19,6 +19,8 @@ import {
   requestFormError,
   parseCerts,
   certsUnavailable,
+  rankCertLeaderboard,
+  previewCertLeaderboard,
   INVALID,
 } from "./logic.js";
 
@@ -70,6 +72,12 @@ assert.equal(showCheckedOut(other, "Andy Kreps"), true);
 assert.equal(showCheckedOut(siteOnly, "Andy Kreps"), true);
 assert.equal(showCheckedOut(assignedOther, "Andy Kreps"), true);
 assert.equal(showCheckedOut({ jobsite: "Broken", employee: "" }, "Andy Kreps"), false);
+const board = rankCertLeaderboard(previewCertLeaderboard());
+assert.deepEqual(board.slice(0, 4).map((row) => row.person.name), ["Andy Kreps", "Dylan Spedowski", "Mark Van Schagen", "Seth Baglia"]);
+assert.equal(board[0].earned, 5);
+assert.equal(board[0].total, 5);
+assert.equal(board[4].person.name, "Doug Houseman");
+assert.equal(board.at(-1).person.name, "Phillip Nichols");
 assert.equal(visibleTools(snap.tools, "available", "Andy", "").length, 1);
 assert.equal(stockLabel("5 tubes", "tube"), "5 tubes");
 const body = envelope("employeeSaveTool", checkoutPayload(snap.tools[0], "Grand Vin", "Andy Kreps", ""), "session-token");
