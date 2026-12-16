@@ -269,7 +269,7 @@ function certSwitch() {
   const board = state.certView === "board";
   return `<div class="seg cert-switch">
     <button type="button" data-certview="mine" class="${board ? "" : "on"}">Mine</button>
-    <button type="button" data-certview="board" class="${board ? "on" : ""}">Leaderboard</button>
+    <button type="button" data-certview="board" class="${board ? "on" : ""}">Crew Progress</button>
   </div>`;
 }
 
@@ -293,7 +293,7 @@ function leaderboardHtml() {
       <div class="lb-badges">${badges}</div>
     </article>`;
   }).join("");
-  return `${certSwitch()}<p class="muted lb-note">Everyone${state.leaderboardPreview ? " · Preview data" : ""}</p>${rows || `<p class="muted" style="padding:0 16px">No certs to rank yet.</p>`}`;
+  return `${certSwitch()}<p class="muted lb-note">Crew Progress${state.leaderboardPreview ? " · Preview data" : ""}</p>${rows || `<p class="muted" style="padding:0 16px">No certs to rank yet.</p>`}`;
 }
 
 function certCards() {

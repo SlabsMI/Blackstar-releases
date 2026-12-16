@@ -431,7 +431,7 @@ export function rankCertLeaderboard(people) {
 
 export function parseLeaderboard(data) {
   if (!data || data.ok === false) {
-    const error = data?.error || "Couldn't load the leaderboard.";
+    const error = data?.error || "Couldn't load crew progress.";
     if (certsUnavailable(error)) return { unavailable: true, people: previewCertLeaderboard(), preview: true, error: "" };
     return { unavailable: false, people: [], preview: false, error };
   }
