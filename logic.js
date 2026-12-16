@@ -377,6 +377,23 @@ export function certsUnavailable(message) {
   return /unknown action/i.test(String(message || ""));
 }
 
+/** How browser history should change for Crew Progress. go: -2, -1, or 0. */
+export function crewHistoryStep(current, next) {
+  if (next === "mine") {
+    if (typeof current === "string" && current.startsWith("detail:")) return { go: -2 };
+    if (current === "board") return { go: -1 };
+    return { go: 0 };
+  }
+  if (next === "board") {
+    if (current === "board") return { go: 0 };
+    if (typeof current === "string" && current.startsWith("detail:")) return { go: -1 };
+    return { push: "board" };
+  }
+  if (current === next) return { go: 0 };
+  if (typeof current === "string" && current.startsWith("detail:")) return { replace: next };
+  return { push: next };
+}
+
 export function rankCertLeaderboard(people) {
   return [...(people || [])].sort((a, b) => {
     const earned = (person) => (person.certs || []).filter((cert) => cert.earned).length;
