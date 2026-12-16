@@ -1,0 +1,676 @@
+import {
+  WEB_APP_URL, SEP, typedDigits, matchEmployee, signInError, canChangeStock, parseSnapshot,
+  visibleTools, statusLabel, isMine, isBroken, isWarehouse, showCheckedOut, displayJobsite, stockLabel, assignedUnit, jobsiteError,
+  checkoutPayload, returnPayload, logPayload, envelope, todaySheetDate, requestFormError,
+  isUpcoming, formatQuantity, parseCerts, certsUnavailable,
+} from "./logic.js?v=1.0.20";
+
+const VERSION = "1.0.20";
+const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "C", "0", "⌫"];
+const state = {
+  screen: "signin",
+  digits: "",
+  error: "",
+  pin: "",
+  confirm: "",
+  confirming: false,
+  pending: null,
+  creatingPin: false,
+  pinBusy: false,
+  session: null,
+  snapshot: null,
+  tab: "tools",
+  filter: "available",
+  query: "",
+  banner: "",
+  toast: "",
+  busy: false,
+  refreshing: false,
+  settings: false,
+  sheet: null,
+  requestMode: "new",
+  openRequest: null,
+  draft: { jobsite: "", custom: "", date: "", method: "Pickup", notes: "", items: [] },
+  picker: null,
+  certs: null,
+};
+
+function loadSession() {
+  try { return JSON.parse(localStorage.getItem("blackstar.session") || "null"); } catch { return null; }
+}
+function saveSession(session) {
+  state.session = session;
+  if (session) localStorage.setItem("blackstar.session", JSON.stringify(session));
+  else localStorage.removeItem("blackstar.session");
+}
+function loadCache() {
+  try { return JSON.parse(localStorage.getItem("blackstar.pull") || "null"); } catch { return null; }
+}
+
+async function apiGet(action) {
+  const response = await fetch(`${WEB_APP_URL}?action=${encodeURIComponent(action)}`, { redirect: "follow" });
+  if (!response.ok) throw new Error(`Warehouse returned ${response.status}`);
+  return response.json();
+}
+async function apiPost(action, payload, session) {
+  const response = await fetch(WEB_APP_URL, {
+    method: "POST",
+    headers: { "Content-Type": "text/plain;charset=UTF-8" },
+    body: JSON.stringify(envelope(action, payload, session)),
+    redirect: "follow",
+  });
+  const data = await response.json();
+  if (data && data.ok === false && !data.needsPin) throw new Error(data.error || "The warehouse rejected that.");
+  return data;
+}
+
+function applyPull(data) {
+  const snap = parseSnapshot(data);
+  if (!snap.ok) throw new Error(snap.error || "The warehouse returned an error.");
+  state.snapshot = snap;
+  localStorage.setItem("blackstar.pull", JSON.stringify(data));
+  if (state.session) {
+    const person = snap.roster.find((row) => row.number === state.session.number);
+    if (!person || !person.active) {
+      saveSession(null);
+      state.screen = "signin";
+      state.banner = "That employee is not active on the roster.";
+      return;
+    }
+    const token = person.role === "foreman" ? state.session.token : null;
+    if (person.role === "foreman" && !token) {
+      state.pending = person;
+      state.creatingPin = !person.pinSet;
+      state.screen = "pin";
+      saveSession(null);
+      return;
+    }
+    saveSession({ ...state.session, name: person.name, role: person.role, token });
+  }
+}
+
+async function refresh() {
+  state.refreshing = true;
+  state.banner = "";
+  render();
+  try {
+    applyPull(await apiGet("pull"));
+    if (state.session?.role === "foreman" && state.session.token) await loadRequests();
+    if (state.session) await loadCerts();
+  } catch (error) {
+    state.banner = error.message || "Can't reach the warehouse.";
+  } finally {
+    state.refreshing = false;
+    render();
+  }
+}
+
+async function loadCerts() {
+  if (!state.session) {
+    state.certs = null;
+    return;
+  }
+  try {
+    const data = await apiPost("employeeCerts", { employeeNumber: state.session.number });
+    state.certs = parseCerts(data);
+  } catch (error) {
+    const message = error.message || "Couldn't load certs.";
+    state.certs = {
+      unavailable: certsUnavailable(message),
+      error: certsUnavailable(message) ? "Certs not available yet" : message,
+      name: "",
+      certs: [],
+    };
+  }
+}
+
+async function loadRequests() {
+  if (!state.session?.token) {
+    state.requests = [];
+    return;
+  }
+  const data = await apiPost("foremanListRequests", {}, state.session.token);
+  state.requests = data.requests || [];
+}
+
+function esc(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+}
+
+function keypad(target) {
+  return `<div class="keys">${KEYS.map((key) => `<button type="button" data-key="${key}" data-target="${target}">${key}</button>`).join("")}</div>`;
+}
+
+function renderSignIn() {
+  const shown = typedDigits(state.digits);
+  return `<section class="screen">
+    <div class="toprow"><span></span><button class="iconbtn" data-act="settings" aria-label="Settings">⚙</button></div>
+    <img class="logo" src="logo.png" alt="Blackstar Building Group">
+    <h1>Warehouse Tracker for Employees</h1>
+    <p class="muted">${state.snapshot ? "Enter your employee number." : "Syncing the roster…"}</p>
+    <div class="digits">${shown || "–––"}</div>
+    ${state.error ? `<p class="danger">${esc(state.error)}</p>` : ""}
+    ${keypad("digits")}
+    <button class="primary" data-act="signin" ${shown && state.snapshot ? "" : "disabled"}>Sign In</button>
+  </section>`;
+}
+
+function renderPin() {
+  const creating = state.creatingPin;
+  const shown = creating && state.confirming ? state.confirm : state.pin;
+  const title = !creating ? "Enter your PIN" : state.confirming ? "Confirm your PIN" : "Create a 4-digit PIN";
+  return `<section class="screen">
+    <div class="toprow">
+      <button class="textbtn" data-act="pin-back">Back</button>
+      <button class="iconbtn" data-act="settings" aria-label="Settings">⚙</button>
+    </div>
+    <h1>${title}</h1>
+    <p class="muted">Employee #${esc(state.pending?.number || "")}</p>
+    <div class="digits pin">${shown ? "•".repeat(shown.length) : "––––"}</div>
+    <p class="help">Choose a 4-digit PIN. If an admin clears the PIN cell on the Foremen sheet, you set a new one the next time you sign in.</p>
+    ${state.error ? `<p class="danger">${esc(state.error)}</p>` : ""}
+    ${keypad("pin")}
+    <button class="primary" data-act="pin-next" ${shown.length === 4 && !state.pinBusy ? "" : "disabled"}>${
+      state.pinBusy ? "Checking..." : creating && !state.confirming ? "Continue" : creating ? "Save PIN" : "Sign In"
+    }</button>
+  </section>`;
+}
+
+function chip(text, kind) {
+  return `<span class="chip ${kind}">${esc(text)}</span>`;
+}
+
+function toolCards() {
+  const name = state.session?.name || "";
+  const tools = visibleTools(state.snapshot?.tools || [], state.filter, name, state.query);
+  const groups = new Map();
+  tools.forEach((tool) => {
+    const key = tool.category || "General";
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(tool);
+  });
+  const write = canChangeStock(state.session);
+  let html = `<input class="search" data-query="tools" placeholder="Search name, code, or category" value="${esc(state.query)}">
+    <div class="seg">
+      ${["available", "mine", "all"].map((id) => `<button type="button" data-filter="${id}" class="${state.filter === id ? "on" : ""}">${id === "available" ? "Available" : id === "mine" ? "My Tools" : "All"}</button>`).join("")}
+    </div>`;
+  if (!tools.length) html += `<p class="muted" style="padding:0 16px">No tools match.</p>`;
+  for (const [group, rows] of groups) {
+    html += `<div class="group">${esc(group.toUpperCase())}${SEP}${rows.length}</div>`;
+    for (const tool of rows) {
+      const mine = isMine(tool, name);
+      const broken = isBroken(tool.jobsite);
+      const kind = broken ? "bad" : mine ? "warn" : isWarehouse(tool) ? "good" : "warn";
+      let marks = "";
+      if (showCheckedOut(tool, name)) {
+        marks = chip("Checked Out", "warn");
+        const holder = String(tool.employee || "").trim();
+        if (holder) marks += chip(holder, "stock");
+        const site = displayJobsite(tool);
+        if (site) marks += chip(site, "stock");
+      } else {
+        marks = chip(statusLabel(tool), kind);
+      }
+      const actions = write && mine
+        ? `<button class="compact" data-act="return" data-id="${esc(tool.id)}">Return</button><button class="compact move" data-act="checkout" data-id="${esc(tool.id)}">Move</button>`
+        : write && !broken
+          ? `<button class="compact" data-act="checkout" data-id="${esc(tool.id)}">Check Out</button>`
+          : "";
+      html += `<article class="tool-card"><strong>${esc(tool.toolName)}</strong><small>${esc(tool.toolCode)}</small><div class="tool-actions">${marks}${actions}</div></article>`;
+    }
+  }
+  return html;
+}
+
+function consumableCards() {
+  const q = state.query.toLowerCase();
+  const items = (state.snapshot?.consumables || []).filter((item) => !q || `${item.name} ${item.category}`.toLowerCase().includes(q));
+  const write = canChangeStock(state.session);
+  let html = `<input class="search" data-query="consumables" placeholder="Search item or category" value="${esc(state.query)}">`;
+  if (!items.length) html += `<p class="muted" style="padding:0 16px">No consumables match.</p>`;
+  let last = "";
+  for (const item of items) {
+    if (item.category !== last) {
+      last = item.category;
+      html += `<div class="group">${esc((item.category || "General").toUpperCase())}</div>`;
+    }
+    const stock = stockLabel(item.onHand, item.unit);
+    html += `<article class="card"><div class="grow"><strong>${esc(item.name)}</strong></div>
+      ${stock ? `<div class="stock-fig"><span class="in-stock">In Stock</span>${chip(stock, "stock")}</div>` : ""}
+      ${write ? `<button class="compact" data-act="use" data-row="${item.sheetRow}">Check Out</button>` : ""}</article>`;
+  }
+  return html;
+}
+
+function certCards() {
+  const certs = state.certs;
+  if (!certs) return `<p class="muted" style="padding:16px">Loading certs…</p>`;
+  if (certs.unavailable || certs.error === "Certs not available yet") {
+    return `<p class="muted" style="padding:16px">Certs not available yet</p>`;
+  }
+  if (certs.error) return `<p class="danger" style="padding:16px">${esc(certs.error)}</p>`;
+  const earnedRows = certs.certs.filter((item) => item.earned);
+  const neededRows = certs.certs.filter((item) => !item.earned);
+  const earned = earnedRows.length;
+  const total = certs.certs.length;
+  const width = total ? (earned / total) * 100 : 0;
+  const row = (item) => `<article class="cert-row ${item.earned ? "" : "needed"}"><span class="logo-tile"><img src="logo.png" alt=""></span><strong>${esc(item.name)}</strong><span class="mark">${item.earned ? "Earned" : "Needed"}</span></article>`;
+  return `<section class="cert-summary">
+    <h2>${esc(certs.name || state.session.name)}</h2>
+    <p class="count">${earned} of ${total}</p>
+    <p class="label">certs earned</p>
+    ${total > 0 && earned === total ? `<p class="all">All certs earned</p>` : ""}
+    <div class="bar" role="progressbar" aria-valuenow="${earned}" aria-valuemax="${total}"><span style="width:${width}%"></span></div>
+  </section>
+  ${earnedRows.length ? `<div class="cert-section">Earned</div>${earnedRows.map(row).join("")}` : ""}
+  ${neededRows.length ? `<div class="cert-section">Still needed</div>${neededRows.map(row).join("")}` : ""}`;
+}
+
+function requestCards() {
+  const today = new Date().toISOString().slice(0, 10);
+  const rows = state.requests || [];
+  const write = canChangeStock(state.session);
+  if (!write) return `<p class="muted" style="padding:16px">Requests are for foremen.</p>`;
+  let html = `<div class="seg">
+    <button type="button" data-reqmode="new" class="${state.requestMode === "new" ? "on" : ""}">New Request</button>
+    <button type="button" data-reqmode="mine" class="${state.requestMode === "mine" ? "on" : ""}">My Requests</button>
+  </div>`;
+  if (state.openRequest) return html + requestDetail(state.openRequest);
+  if (state.requestMode === "new") return html + requestForm();
+  const upcoming = rows.filter((row) => isUpcoming(row, today));
+  const past = rows.filter((row) => !isUpcoming(row, today));
+  const block = (title, list) => list.length ? `<div class="group">${title}</div>` + list.map((row) => `<article class="card" data-act="open-request" data-id="${esc(row.id)}" style="cursor:pointer"><div class="grow"><strong>${esc(row.jobsite)}</strong><small>${esc(row.id)} · ${esc(row.neededBy)} · ${(row.items || []).length} items<br>${esc((row.items || []).slice(0, 2).map((item) => item.name).join(", "))}</small></div>${chip(row.status || "Pending", row.status === "Denied" ? "bad" : row.status === "Picked Up" ? "good" : "warn")}</article>`).join("") : "";
+  html += block("UPCOMING", upcoming) + block("PAST", past);
+  if (!rows.length) html += `<p class="muted" style="padding:0 16px">No requests yet.</p>`;
+  return html;
+}
+
+function requestForm() {
+  const jobs = state.snapshot?.jobsites || [];
+  const draft = state.draft;
+  return `<div class="screen">
+    <label>Jobsite</label>
+    <select class="field" data-draft="jobsite">${["<option value=''>Choose jobsite</option>", ...jobs.map((name) => `<option ${draft.jobsite === name ? "selected" : ""}>${esc(name)}</option>`)].join("")}</select>
+    <input class="field" data-draft="custom" placeholder="Or type a new jobsite" value="${esc(draft.custom)}">
+    <label>Needed by</label>
+    <input class="field" type="date" data-draft="date" value="${esc(draft.date)}" min="${new Date().toISOString().slice(0, 10)}">
+    <div class="seg">
+      <button type="button" data-method="Pickup" class="${draft.method === "Pickup" ? "on" : ""}">Pickup at warehouse</button>
+      <button type="button" data-method="Delivery" class="${draft.method === "Delivery" ? "on" : ""}">Deliver to jobsite</button>
+    </div>
+    ${draft.items.map((item, index) => `<article class="card"><div class="grow"><strong>${esc(item.name)}</strong><small>${esc(item.type)} · qty ${esc(item.qty)}</small></div><button class="textbtn" data-act="drop-item" data-index="${index}">x</button></article>`).join("")}
+    <div class="row" style="padding:0 16px"><button class="compact" data-act="add-tool" type="button">+ Add Tool</button><button class="compact" data-act="add-item" type="button">+ Add Consumable</button></div>
+    <input class="field" data-draft="notes" placeholder="Notes (optional)" value="${esc(draft.notes)}">
+    <button class="primary" data-act="submit-request" style="margin:0 16px">Submit Request</button>
+  </div>`;
+}
+
+function requestDetail(id) {
+  const row = (state.requests || []).find((item) => item.id === id);
+  if (!row) return `<p class="muted" style="padding:16px">Request not found.</p>`;
+  const pending = (row.items || []).every((item) => (item.status || "Pending") === "Pending");
+  return `<div class="screen">
+    <button class="textbtn" data-act="close-request">Back</button>
+    <h1>${esc(row.jobsite)} ${chip(row.status || "Pending", "warn")}</h1>
+    <p>Needed by ${esc(row.neededBy)}</p>
+    <p>${row.method === "Delivery" ? "Deliver to jobsite" : "Pickup at warehouse"}</p>
+    <p class="muted">Requested by ${esc(row.foremanName || state.session.name)} · ${esc(row.id)}</p>
+    ${(row.items || []).map((item) => `<article class="card"><div class="grow"><strong>${esc(item.name)}</strong><small>Qty ${esc(item.qty)} · ${esc(item.status || "Pending")}</small></div></article>`).join("")}
+    <p><strong>Your notes</strong><br>${esc(row.notes || "None")}</p>
+    <p><strong>Warehouse note</strong><br>${esc(row.warehouseNote || "None")}</p>
+    ${pending ? `<button class="primary" data-act="cancel-request" data-id="${esc(row.id)}">Cancel Request</button>` : ""}
+  </div>`;
+}
+
+function renderApp() {
+  const session = state.session;
+  const write = canChangeStock(session);
+  const title = `${session.name}${SEP}#${session.number}${SEP}${session.role === "foreman" ? "Foreman" : "Employee"}`;
+  const body = state.tab === "tools" ? toolCards() : state.tab === "consumables" ? consumableCards() : state.tab === "certs" ? certCards() : requestCards();
+  return `<header class="header"><div class="header-row"><div>
+      <p class="kicker">BLACKSTAR EMPLOYEES</p>
+      <h2>${esc(title)}</h2>
+      <p class="muted">${state.refreshing ? "Syncing…" : state.snapshot?.syncedAt ? `Synced ${esc(state.snapshot.syncedAt)}` : "Not synced yet"}</p>
+    </div>
+    <button class="iconbtn" data-act="refresh" aria-label="Sync">↻</button>
+    <button class="iconbtn" data-act="settings" aria-label="Settings">⚙</button>
+  </div></header>
+  ${state.banner ? `<div class="banner">${esc(state.banner)}</div>` : ""}
+  <main class="pane">${body}</main>
+  <nav class="nav">
+    <button type="button" data-tab="tools" class="${state.tab === "tools" ? "on" : ""}">Tools</button>
+    <button type="button" data-tab="consumables" class="${state.tab === "consumables" ? "on" : ""}">Consumables</button>
+    <button type="button" data-tab="certs" class="${state.tab === "certs" ? "on" : ""}">Certs</button>
+    ${write ? `<button type="button" data-tab="requests" class="${state.tab === "requests" ? "on" : ""}">Requests<span class="badge">FOREMAN</span></button>` : ""}
+  </nav>`;
+}
+
+function sheetHtml() {
+  const sheet = state.sheet;
+  if (!sheet) return "";
+  if (sheet.kind === "checkout") {
+    const jobs = state.snapshot?.jobsites || [];
+    return `<div class="sheet"><form class="panel" data-form="checkout">
+      <h2>${esc(sheet.tool.toolName)}</h2>
+      <p class="muted">${esc(sheet.tool.toolCode)}</p>
+      <label>Jobsite</label>
+      <select name="jobsite" class="field">${jobs.map((name) => `<option>${esc(name)}</option>`).join("")}</select>
+      <input name="custom" class="field" placeholder="Or type a new jobsite">
+      <input name="note" class="field" placeholder="Note (optional)">
+      <button class="primary" type="submit">Check Out Tool</button>
+      <button class="textbtn" type="button" data-act="close-sheet">Close</button>
+    </form></div>`;
+  }
+  if (sheet.kind === "use") {
+    const jobs = state.snapshot?.jobsites || [];
+    return `<div class="sheet"><form class="panel" data-form="use">
+      <h2>${esc(sheet.item.name)}</h2>
+      ${stockLabel(sheet.item.onHand, sheet.item.unit) ? `<div class="stock-fig"><span class="in-stock">In Stock</span><strong class="stock-count">${esc(stockLabel(sheet.item.onHand, sheet.item.unit))}</strong></div>` : ""}
+      <p class="muted">Unit: ${esc(assignedUnit(sheet.item.unit) || sheet.item.unit)}</p>
+      <div class="seg">
+        <button type="button" data-targetmode="jobsite" class="${sheet.target !== "employee" ? "on" : ""}">Jobsite</button>
+        <button type="button" data-targetmode="employee" class="${sheet.target === "employee" ? "on" : ""}">Employee refill</button>
+      </div>
+      <label>Qty</label>
+      <input name="qty" class="field" value="${esc(sheet.qty || "1")}">
+      ${sheet.target === "employee" ? "" : `<select name="jobsite" class="field">${jobs.map((name) => `<option>${esc(name)}</option>`).join("")}</select><input name="custom" class="field" placeholder="Or type a new jobsite">`}
+      <input name="note" class="field" placeholder="Note (optional)">
+      <button class="primary" type="submit">Check Out</button>
+      <button class="textbtn" type="button" data-act="close-sheet">Close</button>
+    </form></div>`;
+  }
+  if (sheet.kind === "pick") {
+    const q = (sheet.query || "").toLowerCase();
+    const rows = sheet.what === "tool"
+      ? (state.snapshot?.tools || []).filter((tool) => `${tool.toolName} ${tool.toolCode} ${tool.category}`.toLowerCase().includes(q)).slice(0, 40)
+      : (state.snapshot?.consumables || []).filter((item) => `${item.name} ${item.category}`.toLowerCase().includes(q)).slice(0, 40);
+    return `<div class="sheet"><div class="panel">
+      <h2>${sheet.what === "tool" ? "Add a tool" : "Add a consumable"}</h2>
+      <input class="field" data-pickq value="${esc(sheet.query || "")}" placeholder="Search">
+      ${rows.map((row) => {
+        const stock = row.onHand != null ? stockLabel(row.onHand, row.unit) : "";
+        const stockHtml = stock && /\d/.test(stock) ? `<span class="in-stock">In Stock</span><span class="pick-stock">${esc(stock)}</span>` : "";
+        return `<button class="pick" data-act="pick" data-id="${esc(row.id || row.sheetRow)}"><strong>${esc(row.toolName || row.name)}</strong>${stockHtml}</button>`;
+      }).join("")}
+      <button class="textbtn" data-act="close-sheet">Close</button>
+    </div></div>`;
+  }
+  return "";
+}
+
+function settingsHtml() {
+  if (!state.settings) return "";
+  return `<dialog open><h2>Settings</h2>
+    <p class="muted">${state.snapshot?.syncedAt ? `Synced ${esc(state.snapshot.syncedAt)}` : "Not synced yet"}</p>
+    <button class="textbtn" data-act="refresh">Sync now</button>
+    <p>Version ${VERSION}</p>
+    <button class="textbtn" data-act="reload">Check for updates</button>
+    ${state.session ? `<button class="textbtn" data-act="signout">Sign out</button>` : ""}
+    <button class="textbtn" data-act="close-settings">Close</button>
+  </dialog>`;
+}
+
+function render() {
+  const root = document.querySelector("#app");
+  const main = state.screen === "pin" ? renderPin() : state.screen === "app" && state.session ? renderApp() : renderSignIn();
+  root.innerHTML = main + sheetHtml() + settingsHtml() + (state.toast ? `<p class="banner">${esc(state.toast)}</p>` : "");
+}
+
+function pressKey(target, key) {
+  const current = target === "pin" ? (state.creatingPin && state.confirming ? state.confirm : state.pin) : state.digits;
+  const limit = target === "pin" ? 4 : 6;
+  let next = current;
+  if (key === "C") next = "";
+  else if (key === "⌫") next = current.slice(0, -1);
+  else if (current.length < limit) next = current + key;
+  if (target === "pin") {
+    if (state.creatingPin && state.confirming) state.confirm = next;
+    else state.pin = next;
+  } else state.digits = next;
+  state.error = "";
+  render();
+}
+
+async function signIn() {
+  const roster = state.snapshot?.roster || [];
+  const result = matchEmployee(roster, state.digits);
+  const error = signInError(result);
+  if (error) {
+    state.error = error;
+    render();
+    return;
+  }
+  const person = result.employee;
+  if (person.role === "foreman") {
+    state.pending = person;
+    state.creatingPin = !person.pinSet;
+    state.pin = "";
+    state.confirm = "";
+    state.confirming = false;
+    state.screen = "pin";
+    render();
+    return;
+  }
+  saveSession({ number: person.number, name: person.name, role: "employee", token: null });
+  state.screen = "app";
+  state.digits = "";
+  render();
+  loadCerts().then(render);
+}
+
+async function finishPin() {
+  const creating = state.creatingPin;
+  if (creating && !state.confirming) {
+    if (state.pin.length === 4) state.confirming = true;
+    render();
+    return;
+  }
+  if (creating && state.pin !== state.confirm) {
+    state.error = "Those PINs don't match.";
+    render();
+    return;
+  }
+  state.pinBusy = true;
+  state.error = "";
+  render();
+  try {
+    const payload = { employeeNumber: state.pending.number, pin: state.pin };
+    if (creating) payload.confirm = state.confirm;
+    const data = await apiPost(creating ? "foremanSetPin" : "foremanSignIn", payload);
+    if (data.needsPin) {
+      state.creatingPin = true;
+      state.confirming = false;
+      state.pin = "";
+      return;
+    }
+    saveSession({
+      number: data.employeeNumber || state.pending.number,
+      name: data.employeeName || state.pending.name,
+      role: "foreman",
+      token: data.session,
+    });
+    state.screen = "app";
+    state.pending = null;
+    await loadRequests().catch(() => {});
+    await loadCerts().catch(() => {});
+  } catch (error) {
+    state.error = error.message || "Couldn't sign in.";
+  } finally {
+    state.pinBusy = false;
+    render();
+  }
+}
+
+async function checkout(form) {
+  const tool = state.sheet?.tool;
+  const jobsite = form.custom.value.trim() || form.jobsite.value;
+  const error = jobsiteError(jobsite);
+  if (error) {
+    state.banner = error;
+    render();
+    return;
+  }
+  state.busy = true;
+  try {
+    await apiPost("employeeSaveTool", checkoutPayload(tool, jobsite, state.session.name, form.note.value), state.session.token);
+    state.sheet = null;
+    state.toast = `Checked out ${tool.toolName}`;
+    await refresh();
+  } catch (error) {
+    state.banner = error.message;
+  } finally {
+    state.busy = false;
+    render();
+  }
+}
+
+async function useItem(form) {
+  const item = state.sheet.item;
+  const qty = Number(form.qty.value);
+  if (!qty || qty <= 0) {
+    state.banner = "Enter a quantity greater than zero.";
+    render();
+    return;
+  }
+  const target = state.sheet.target === "employee" ? "employee" : "jobsite";
+  const jobsite = target === "jobsite" ? (form.custom?.value.trim() || form.jobsite?.value || "") : "";
+  if (target === "jobsite") {
+    const error = jobsiteError(jobsite);
+    if (error) {
+      state.banner = error;
+      render();
+      return;
+    }
+  }
+  try {
+    await apiPost("employeeLogConsumable", logPayload(item, qty, target, jobsite, state.session.name, form.note.value, todaySheetDate()), state.session.token);
+    state.sheet = null;
+    state.toast = `Logged ${formatQuantity(qty)} of ${item.name}`;
+    await refresh();
+  } catch (error) {
+    state.banner = error.message;
+    render();
+  }
+}
+
+document.addEventListener("click", async (event) => {
+  const key = event.target.closest("[data-key]");
+  if (key) {
+    pressKey(key.dataset.target, key.dataset.key);
+    return;
+  }
+  const act = event.target.closest("[data-act]")?.dataset.act;
+  const el = event.target.closest("[data-act]");
+  if (act === "settings") { state.settings = true; render(); }
+  if (act === "close-settings") { state.settings = false; render(); }
+  if (act === "signin") signIn();
+  if (act === "pin-back") { state.screen = "signin"; state.pending = null; render(); }
+  if (act === "pin-next") finishPin();
+  if (act === "refresh") refresh();
+  if (act === "reload") location.reload();
+  if (act === "signout") { saveSession(null); state.certs = null; state.screen = "signin"; state.settings = false; state.tab = "tools"; render(); }
+  if (event.target.dataset.filter) { state.filter = event.target.dataset.filter; render(); }
+  if (event.target.dataset.tab) { state.tab = event.target.dataset.tab; state.query = ""; render(); }
+  if (event.target.dataset.reqmode) { state.requestMode = event.target.dataset.reqmode; state.openRequest = null; render(); }
+  if (act === "checkout") {
+    state.sheet = { kind: "checkout", tool: state.snapshot.tools.find((tool) => tool.id === el.dataset.id) };
+    render();
+  }
+  if (act === "return") {
+    const tool = state.snapshot.tools.find((row) => row.id === el.dataset.id);
+    if (!confirm(`Return ${tool.toolName} to the warehouse?`)) return;
+    try {
+      await apiPost("employeeSaveTool", returnPayload(tool), state.session.token);
+      state.toast = `Returned ${tool.toolName}`;
+      await refresh();
+    } catch (error) {
+      state.banner = error.message;
+      render();
+    }
+  }
+  if (act === "use") {
+    state.sheet = { kind: "use", target: "jobsite", qty: "1", item: state.snapshot.consumables.find((row) => String(row.sheetRow) === el.dataset.row) };
+    render();
+  }
+  if (event.target.dataset.targetmode) { state.sheet.target = event.target.dataset.targetmode; render(); }
+  if (act === "close-sheet") { state.sheet = null; render(); }
+  if (act === "add-tool" || act === "add-item") { state.sheet = { kind: "pick", what: act === "add-tool" ? "tool" : "item", query: "" }; render(); }
+  if (act === "pick") {
+    if (state.sheet.what === "tool") {
+      const tool = state.snapshot.tools.find((row) => row.id === el.dataset.id);
+      if (tool && !state.draft.items.some((item) => item.key === tool.id)) {
+        state.draft.items.push({ key: tool.id, type: "Tool", name: tool.toolName, code: tool.toolCode, category: tool.category, qty: 1 });
+      }
+    } else {
+      const item = state.snapshot.consumables.find((row) => String(row.sheetRow) === el.dataset.id);
+      const existing = state.draft.items.find((row) => row.key === `c-${item.sheetRow}`);
+      if (existing) existing.qty += 1;
+      else state.draft.items.push({ key: `c-${item.sheetRow}`, type: "Consumable", name: item.name, code: "", category: item.category, qty: 1 });
+    }
+    state.sheet = null;
+    render();
+  }
+  if (act === "drop-item") { state.draft.items.splice(Number(el.dataset.index), 1); render(); }
+  if (act === "submit-request") {
+    const jobsite = state.draft.custom.trim() || state.draft.jobsite;
+    const error = requestFormError(jobsite, state.draft.date, state.draft.items.length, new Date().toISOString().slice(0, 10));
+    if (error) { state.banner = error; render(); return; }
+    try {
+      const data = await apiPost("foremanSubmitRequest", {
+        jobsite, neededBy: state.draft.date, method: state.draft.method, notes: state.draft.notes,
+        items: state.draft.items.map((item) => ({ type: item.type, name: item.name, code: item.code, category: item.category, qty: item.qty })),
+      }, state.session.token);
+      state.toast = `Request ${data.requestId || ""} submitted`;
+      state.draft = { jobsite: "", custom: "", date: "", method: "Pickup", notes: "", items: [] };
+      state.requestMode = "mine";
+      await loadRequests();
+    } catch (error) {
+      state.banner = error.message;
+    }
+    render();
+  }
+  if (act === "open-request") { state.openRequest = el.dataset.id; render(); }
+  if (act === "close-request") { state.openRequest = null; render(); }
+  if (act === "cancel-request") {
+    try {
+      await apiPost("foremanCancelRequest", { requestId: el.dataset.id }, state.session.token);
+      state.openRequest = null;
+      state.toast = `Cancelled ${el.dataset.id}`;
+      await loadRequests();
+    } catch (error) {
+      state.banner = error.message;
+    }
+    render();
+  }
+  if (event.target.dataset.method) { state.draft.method = event.target.dataset.method; render(); }
+});
+
+document.addEventListener("input", (event) => {
+  if (event.target.dataset.query) {
+    state.query = event.target.value;
+    const start = event.target.selectionStart;
+    render();
+    const again = document.querySelector(`[data-query="${event.target.dataset.query}"]`);
+    if (again) { again.focus(); again.setSelectionRange(start, start); }
+  }
+  if (event.target.dataset.draft) state.draft[event.target.dataset.draft] = event.target.value;
+  if (event.target.dataset.pickq != null) { state.sheet.query = event.target.value; render(); }
+});
+
+document.addEventListener("submit", (event) => {
+  const form = event.target;
+  if (form.dataset.form === "checkout" || form.dataset.form === "use") {
+    event.preventDefault();
+    if (form.dataset.form === "checkout") checkout(form);
+    else useItem(form);
+  }
+});
+
+state.session = loadSession();
+const cached = loadCache();
+if (cached) {
+  try { applyPull(cached); } catch { /* ignore a stale cache */ }
+}
+if (state.session) state.screen = "app";
+render();
+refresh();
