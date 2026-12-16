@@ -1,11 +1,11 @@
 import {
   WEB_APP_URL, SEP, typedDigits, matchEmployee, signInError, canChangeStock, parseSnapshot,
-  visibleTools, statusLabel, isMine, isBroken, stockLabel, assignedUnit, jobsiteError,
+  visibleTools, statusLabel, isMine, isBroken, isWarehouse, showCheckedOut, displayJobsite, stockLabel, assignedUnit, jobsiteError,
   checkoutPayload, returnPayload, logPayload, envelope, todaySheetDate, requestFormError,
   isUpcoming, formatQuantity, parseCerts, certsUnavailable,
-} from "./logic.js";
+} from "./logic.js?v=1.0.20";
 
-const VERSION = "1.0.18";
+const VERSION = "1.0.20";
 const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "C", "0", "⌫"];
 const state = {
   screen: "signin",
@@ -200,10 +200,23 @@ function toolCards() {
     for (const tool of rows) {
       const mine = isMine(tool, name);
       const broken = isBroken(tool.jobsite);
-      const kind = broken ? "bad" : mine ? "warn" : "good";
-      html += `<article class="card"><div class="grow"><strong>${esc(tool.toolName)}</strong><small>${esc(tool.toolCode)}</small></div>
-        <div>${chip(statusLabel(tool), kind)}${write && mine ? `<div class="row" style="margin-top:6px"><button class="compact" data-act="return" data-id="${esc(tool.id)}">Return</button></div>` : ""}
-        ${write && !mine && !broken ? `<div style="margin-top:6px"><button class="compact" data-act="checkout" data-id="${esc(tool.id)}">Check Out</button></div>` : ""}</div></article>`;
+      const kind = broken ? "bad" : mine ? "warn" : isWarehouse(tool) ? "good" : "warn";
+      let marks = "";
+      if (showCheckedOut(tool, name)) {
+        marks = chip("Checked Out", "warn");
+        const holder = String(tool.employee || "").trim();
+        if (holder) marks += chip(holder, "stock");
+        const site = displayJobsite(tool);
+        if (site) marks += chip(site, "stock");
+      } else {
+        marks = chip(statusLabel(tool), kind);
+      }
+      const actions = write && mine
+        ? `<button class="compact" data-act="return" data-id="${esc(tool.id)}">Return</button><button class="compact move" data-act="checkout" data-id="${esc(tool.id)}">Move</button>`
+        : write && !broken
+          ? `<button class="compact" data-act="checkout" data-id="${esc(tool.id)}">Check Out</button>`
+          : "";
+      html += `<article class="tool-card"><strong>${esc(tool.toolName)}</strong><small>${esc(tool.toolCode)}</small><div class="tool-actions">${marks}${actions}</div></article>`;
     }
   }
   return html;
@@ -223,7 +236,7 @@ function consumableCards() {
     }
     const stock = stockLabel(item.onHand, item.unit);
     html += `<article class="card"><div class="grow"><strong>${esc(item.name)}</strong></div>
-      ${stock ? chip(stock, "stock") : ""}
+      ${stock ? `<div class="stock-fig"><span class="in-stock">In Stock</span>${chip(stock, "stock")}</div>` : ""}
       ${write ? `<button class="compact" data-act="use" data-row="${item.sheetRow}">Check Out</button>` : ""}</article>`;
   }
   return html;
@@ -352,7 +365,8 @@ function sheetHtml() {
     const jobs = state.snapshot?.jobsites || [];
     return `<div class="sheet"><form class="panel" data-form="use">
       <h2>${esc(sheet.item.name)}</h2>
-      <p class="muted">Unit: ${esc(assignedUnit(sheet.item.unit) || sheet.item.unit)} · ${esc(stockLabel(sheet.item.onHand, sheet.item.unit))}</p>
+      ${stockLabel(sheet.item.onHand, sheet.item.unit) ? `<div class="stock-fig"><span class="in-stock">In Stock</span><strong class="stock-count">${esc(stockLabel(sheet.item.onHand, sheet.item.unit))}</strong></div>` : ""}
+      <p class="muted">Unit: ${esc(assignedUnit(sheet.item.unit) || sheet.item.unit)}</p>
       <div class="seg">
         <button type="button" data-targetmode="jobsite" class="${sheet.target !== "employee" ? "on" : ""}">Jobsite</button>
         <button type="button" data-targetmode="employee" class="${sheet.target === "employee" ? "on" : ""}">Employee refill</button>
@@ -373,7 +387,11 @@ function sheetHtml() {
     return `<div class="sheet"><div class="panel">
       <h2>${sheet.what === "tool" ? "Add a tool" : "Add a consumable"}</h2>
       <input class="field" data-pickq value="${esc(sheet.query || "")}" placeholder="Search">
-      ${rows.map((row) => `<button class="textbtn" style="text-align:left" data-act="pick" data-id="${esc(row.id || row.sheetRow)}">${esc(row.toolName || row.name)}</button>`).join("")}
+      ${rows.map((row) => {
+        const stock = row.onHand != null ? stockLabel(row.onHand, row.unit) : "";
+        const stockHtml = stock && /\d/.test(stock) ? `<span class="in-stock">In Stock</span><span class="pick-stock">${esc(stock)}</span>` : "";
+        return `<button class="pick" data-act="pick" data-id="${esc(row.id || row.sheetRow)}"><strong>${esc(row.toolName || row.name)}</strong>${stockHtml}</button>`;
+      }).join("")}
       <button class="textbtn" data-act="close-sheet">Close</button>
     </div></div>`;
   }

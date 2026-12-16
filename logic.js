@@ -203,6 +203,21 @@ export function isMine(tool, name) {
   return !!who && String(tool.employee || "").trim().toLowerCase() === who.toLowerCase();
 }
 
+export function displayJobsite(tool) {
+  const job = String(tool.jobsite || "").trim();
+  const lower = job.toLowerCase();
+  if (!job || lower === "warehouse" || lower === "assigned to employee") return "";
+  if (isBroken(job)) return "";
+  return job;
+}
+
+/** Checked Out is for someone else's tool, or a jobsite with no employee. Never the signed-in person's own tools, and never warehouse stock. */
+export function showCheckedOut(tool, name) {
+  if (isBroken(tool.jobsite) || isWarehouse(tool)) return false;
+  if (isMine(tool, name)) return false;
+  return true;
+}
+
 export function statusLabel(tool) {
   const job = String(tool.jobsite || "").trim();
   if (isBroken(job)) return job || "Unavailable";
