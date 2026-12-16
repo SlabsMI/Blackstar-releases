@@ -377,6 +377,37 @@ export function certsUnavailable(message) {
   return /unknown action/i.test(String(message || ""));
 }
 
+export function rankCertLeaderboard(people) {
+  return [...(people || [])].sort((a, b) => {
+    const earned = (person) => (person.certs || []).filter((cert) => cert.earned).length;
+    const diff = earned(b) - earned(a);
+    if (diff) return diff;
+    const name = String(a.name || "").localeCompare(String(b.name || ""), "en", { sensitivity: "base" });
+    if (name) return name;
+    return String(a.number || "").localeCompare(String(b.number || ""));
+  }).map((person, index) => ({
+    rank: index + 1,
+    person,
+    earned: (person.certs || []).filter((cert) => cert.earned).length,
+    total: (person.certs || []).length,
+  }));
+}
+
+export function parseLeaderboard(data) {
+  if (!data || data.ok === false) {
+    return { people: [], error: "Couldn't load crew progress." };
+  }
+  const people = (data.people || []).map((person) => ({
+    number: String(person.number || "").trim(),
+    name: String(person.name || "").trim(),
+    certs: (person.certs || []).map((item) => ({
+      name: String(item.name || "").trim(),
+      earned: item.earned === true,
+    })).filter((item) => item.name),
+  })).filter((person) => person.name);
+  return { people, error: "" };
+}
+
 export function parseCerts(data) {
   if (!data || data.ok === false) {
     const error = data?.error || "Couldn't load certs.";
