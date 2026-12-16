@@ -3,9 +3,9 @@ import {
   visibleTools, statusLabel, isMine, isBroken, isWarehouse, showCheckedOut, displayJobsite, stockLabel, assignedUnit, jobsiteError,
   checkoutPayload, returnPayload, logPayload, envelope, todaySheetDate, requestFormError,
   isUpcoming, formatQuantity, parseCerts, certsUnavailable,
-} from "./logic.js?v=1.0.20";
+} from "./logic.js?v=1.0.21";
 
-const VERSION = "1.0.20";
+const VERSION = "1.0.21";
 const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "C", "0", "⌫"];
 const state = {
   screen: "signin",
