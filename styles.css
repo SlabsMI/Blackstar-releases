@@ -175,7 +175,7 @@ dialog::backdrop { background: rgba(15, 23, 42, 0.35); }
 .cert-switch { margin-top: 8px; }
 .lb-note { padding: 0 16px 8px; font-size: 13px; }
 .lb-row {
-  margin: 0 16px 6px; background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px;
+  margin: 0 16px 6px; background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; cursor: pointer;
 }
 .lb-row.me { background: var(--nav); border-color: var(--accent); }
 .lb-top { display: flex; align-items: center; gap: 8px; }
@@ -191,3 +191,8 @@ dialog::backdrop { background: rgba(15, 23, 42, 0.35); }
 }
 .lb-badge img { width: 100%; height: 100%; object-fit: contain; }
 .lb-badge img.needed { filter: grayscale(1); opacity: 0.45; }
+.crew-name { margin: 0 16px; font-size: 22px; }
+.crew-number { padding: 2px 16px 0; }
+.lb-score { margin: 8px 16px 0; font-size: 32px; font-weight: 800; color: var(--strong); line-height: 1; }
+.crew-bar { margin: 8px 16px 12px; }
+.crew-cert.needed strong { color: var(--ink); }

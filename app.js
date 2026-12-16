@@ -3,9 +3,9 @@ import {
   visibleTools, statusLabel, isMine, isBroken, isWarehouse, showCheckedOut, displayJobsite, stockLabel, assignedUnit, jobsiteError,
   checkoutPayload, returnPayload, logPayload, envelope, todaySheetDate, requestFormError,
   isUpcoming, formatQuantity, parseCerts, certsUnavailable, parseLeaderboard, rankCertLeaderboard,
-} from "./logic.js?v=1.0.22";
+} from "./logic.js?v=1.0.23";
 
-const VERSION = "1.0.22";
+const VERSION = "1.0.23";
 const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "C", "0", "⌫"];
 const state = {
   screen: "signin",
@@ -36,6 +36,7 @@ const state = {
   certView: "mine",
   leaderboard: [],
   leaderboardError: "",
+  crewOpen: "",
 };
 
 function loadSession() {
@@ -280,13 +281,34 @@ function sameSignedIn(person) {
   return String(person.name || "").toLowerCase() === String(state.session?.name || "").trim().toLowerCase();
 }
 
+function crewDetail(key) {
+  const ranked = rankCertLeaderboard(state.leaderboard || []);
+  const row = ranked.find((item) => `${item.person.number}|${item.person.name}` === key);
+  if (!row) return leaderboardList();
+  const width = row.total ? (row.earned / row.total) * 100 : 0;
+  const number = String(row.person.number || "").trim();
+  const certs = (row.person.certs || []).map((cert) => `<article class="cert-row crew-cert ${cert.earned ? "" : "needed"}"><span class="logo-tile"><img class="${cert.earned ? "" : "needed"}" src="logo.png" alt=""></span><strong>${esc(cert.name)}</strong><span class="mark">${cert.earned ? "Earned" : "Not yet"}</span></article>`).join("");
+  return `<button class="textbtn" type="button" data-act="crew-back">Back</button>
+    <h2 class="crew-name">${esc(row.person.name)}</h2>
+    ${number ? `<p class="muted crew-number">#${esc(number)}</p>` : ""}
+    <p class="lb-score">${row.earned}/${row.total}</p>
+    <div class="lb-bar crew-bar" role="progressbar" aria-valuenow="${row.earned}" aria-valuemax="${row.total}"><span style="width:${width}%"></span></div>
+    ${certs}`;
+}
+
 function leaderboardHtml() {
+  if (state.crewOpen) return crewDetail(state.crewOpen);
+  return leaderboardList();
+}
+
+function leaderboardList() {
   const ranked = rankCertLeaderboard(state.leaderboard || []);
   const rows = ranked.map((row) => {
     const mine = sameSignedIn(row.person);
     const width = row.total ? (row.earned / row.total) * 100 : 0;
     const badges = (row.person.certs || []).map((cert) => `<span class="lb-badge"><img class="${cert.earned ? "" : "needed"}" src="logo.png" alt="${esc(cert.name)}"></span>`).join("");
-    return `<article class="lb-row ${mine ? "me" : ""}">
+    const key = esc(`${row.person.number}|${row.person.name}`);
+    return `<article class="lb-row ${mine ? "me" : ""}" data-act="crew-open" data-crew="${key}">
       <div class="lb-top"><span class="lb-rank">${row.rank}</span><strong>${esc(row.person.name)}</strong><span class="lb-count">${row.earned}/${row.total}</span></div>
       <div class="lb-bar" role="progressbar" aria-valuenow="${row.earned}" aria-valuemax="${row.total}"><span style="width:${width}%"></span></div>
       <div class="lb-badges">${badges}</div>
@@ -627,7 +649,9 @@ document.addEventListener("click", async (event) => {
   if (act === "reload") location.reload();
   if (act === "signout") { saveSession(null); state.certs = null; state.screen = "signin"; state.settings = false; state.tab = "tools"; render(); }
   if (event.target.dataset.filter) { state.filter = event.target.dataset.filter; render(); }
-  if (event.target.dataset.certview) { state.certView = event.target.dataset.certview; render(); }
+  if (event.target.dataset.certview) { state.certView = event.target.dataset.certview; state.crewOpen = ""; render(); }
+  if (act === "crew-open") { state.crewOpen = el.dataset.crew || ""; render(); }
+  if (act === "crew-back") { state.crewOpen = ""; render(); }
   if (event.target.dataset.tab) { state.tab = event.target.dataset.tab; state.query = ""; render(); }
   if (event.target.dataset.reqmode) { state.requestMode = event.target.dataset.reqmode; state.openRequest = null; render(); }
   if (act === "checkout") {
