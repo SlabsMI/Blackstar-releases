@@ -2,10 +2,10 @@ import {
   WEB_APP_URL, SEP, typedDigits, matchEmployee, signInError, canChangeStock, parseSnapshot,
   visibleTools, statusLabel, isMine, isBroken, isWarehouse, showCheckedOut, displayJobsite, stockLabel, assignedUnit, jobsiteError,
   checkoutPayload, returnPayload, logPayload, envelope, todaySheetDate, requestFormError,
-  isUpcoming, formatQuantity, parseCerts, certsUnavailable, parseLeaderboard, rankCertLeaderboard, crewHistoryStep,
-} from "./logic.js?v=1.0.24";
+  isUpcoming, formatQuantity, parseCerts, certsUnavailable, parseLeaderboard, rankCertLeaderboard, crewHistoryStep, shouldApplyRefresh,
+} from "./logic.js?v=1.0.25";
 
-const VERSION = "1.0.24";
+const VERSION = "1.0.25";
 const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "C", "0", "⌫"];
 const state = {
   screen: "signin",
@@ -26,6 +26,8 @@ const state = {
   toast: "",
   busy: false,
   refreshing: false,
+  saveEpoch: 0,
+  refreshSeq: 0,
   settings: false,
   sheet: null,
   requestMode: "new",
@@ -51,18 +53,35 @@ function loadCache() {
   try { return JSON.parse(localStorage.getItem("blackstar.pull") || "null"); } catch { return null; }
 }
 
+function fetchWithTimeout(url, options = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 45000);
+  return fetch(url, { ...options, signal: controller.signal }).finally(() => clearTimeout(timer));
+}
 async function apiGet(action) {
-  const response = await fetch(`${WEB_APP_URL}?action=${encodeURIComponent(action)}`, { redirect: "follow" });
+  let response;
+  try {
+    response = await fetchWithTimeout(`${WEB_APP_URL}?action=${encodeURIComponent(action)}`, { redirect: "follow" });
+  } catch (error) {
+    if (error && error.name === "AbortError") throw new Error("The warehouse took too long.");
+    throw error;
+  }
   if (!response.ok) throw new Error(`Warehouse returned ${response.status}`);
   return response.json();
 }
 async function apiPost(action, payload, session) {
-  const response = await fetch(WEB_APP_URL, {
-    method: "POST",
-    headers: { "Content-Type": "text/plain;charset=UTF-8" },
-    body: JSON.stringify(envelope(action, payload, session)),
-    redirect: "follow",
-  });
+  let response;
+  try {
+    response = await fetchWithTimeout(WEB_APP_URL, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain;charset=UTF-8" },
+      body: JSON.stringify(envelope(action, payload, session)),
+      redirect: "follow",
+    });
+  } catch (error) {
+    if (error && error.name === "AbortError") throw new Error("The warehouse took too long.");
+    throw error;
+  }
   const data = await response.json();
   if (data && data.ok === false && !data.needsPin) throw new Error(data.error || "The warehouse rejected that.");
   return data;
@@ -94,17 +113,25 @@ function applyPull(data) {
 }
 
 async function refresh() {
+  if (state.busy) return;
+  const epoch = state.saveEpoch;
+  const seq = ++state.refreshSeq;
   state.refreshing = true;
-  state.banner = "";
   render();
   try {
-    applyPull(await apiGet("pull"));
+    const data = await apiGet("pull");
+    if (!shouldApplyRefresh(epoch, state.saveEpoch) || seq !== state.refreshSeq || state.busy) return;
+    applyPull(data);
+    if (!shouldApplyRefresh(epoch, state.saveEpoch) || seq !== state.refreshSeq || state.busy) return;
     if (state.session?.role === "foreman" && state.session.token) await loadRequests();
+    if (!shouldApplyRefresh(epoch, state.saveEpoch) || seq !== state.refreshSeq || state.busy) return;
     if (state.session) await loadCerts();
   } catch (error) {
-    state.banner = error.message || "Can't reach the warehouse.";
+    if (shouldApplyRefresh(epoch, state.saveEpoch) && seq === state.refreshSeq && !state.busy) {
+      state.banner = error.message || "Can't reach the warehouse.";
+    }
   } finally {
-    state.refreshing = false;
+    if (seq === state.refreshSeq) state.refreshing = false;
     render();
   }
 }
@@ -235,9 +262,9 @@ function toolCards() {
         marks = chip(statusLabel(tool), kind);
       }
       const actions = write && mine
-        ? `<button class="compact" data-act="return" data-id="${esc(tool.id)}">Return</button><button class="compact move" data-act="checkout" data-id="${esc(tool.id)}">Move</button>`
+        ? `<button class="compact" data-act="return" data-id="${esc(tool.id)}" ${state.busy ? "disabled" : ""}>${state.busy ? "Saving…" : "Return"}</button><button class="compact move" data-act="checkout" data-id="${esc(tool.id)}" ${state.busy ? "disabled" : ""}>${state.busy ? "Saving…" : "Move"}</button>`
         : write && !broken
-          ? `<button class="compact" data-act="checkout" data-id="${esc(tool.id)}">Check Out</button>`
+          ? `<button class="compact" data-act="checkout" data-id="${esc(tool.id)}" ${state.busy ? "disabled" : ""}>${state.busy ? "Saving…" : "Check Out"}</button>`
           : "";
       html += `<article class="tool-card"><strong>${esc(tool.toolName)}</strong><small>${esc(tool.toolCode)}</small><div class="tool-actions">${marks}${actions}</div></article>`;
     }
@@ -260,7 +287,7 @@ function consumableCards() {
     const stock = stockLabel(item.onHand, item.unit);
     html += `<article class="card"><div class="grow"><strong>${esc(item.name)}</strong></div>
       ${stock ? `<div class="stock-fig"><span class="in-stock">In Stock</span>${chip(stock, "stock")}</div>` : ""}
-      ${write ? `<button class="compact" data-act="use" data-row="${item.sheetRow}">Check Out</button>` : ""}</article>`;
+      ${write ? `<button class="compact" data-act="use" data-row="${item.sheetRow}" ${state.busy ? "disabled" : ""}>${state.busy ? "Saving…" : "Check Out"}</button>` : ""}</article>`;
   }
   return html;
 }
@@ -481,10 +508,10 @@ function sheetHtml() {
       <h2>${esc(sheet.tool.toolName)}</h2>
       <p class="muted">${esc(sheet.tool.toolCode)}</p>
       <label>Jobsite</label>
-      <select name="jobsite" class="field">${jobs.map((name) => `<option>${esc(name)}</option>`).join("")}</select>
-      <input name="custom" class="field" placeholder="Or type a new jobsite">
-      <input name="note" class="field" placeholder="Note (optional)">
-      <button class="primary" type="submit">Check Out Tool</button>
+      <select name="jobsite" class="field">${jobs.map((name) => `<option ${sheet.jobsite === name ? "selected" : ""}>${esc(name)}</option>`).join("")}</select>
+      <input name="custom" class="field" placeholder="Or type a new jobsite" value="${esc(sheet.custom || "")}">
+      <input name="note" class="field" placeholder="Note (optional)" value="${esc(sheet.note || "")}">
+      <button class="primary" type="submit" ${state.busy ? "disabled" : ""}>${state.busy ? "Saving…" : "Check Out Tool"}</button>
       <button class="textbtn" type="button" data-act="close-sheet">Close</button>
     </form></div>`;
   }
@@ -500,9 +527,9 @@ function sheetHtml() {
       </div>
       <label>Qty</label>
       <input name="qty" class="field" value="${esc(sheet.qty || "1")}">
-      ${sheet.target === "employee" ? "" : `<select name="jobsite" class="field">${jobs.map((name) => `<option>${esc(name)}</option>`).join("")}</select><input name="custom" class="field" placeholder="Or type a new jobsite">`}
-      <input name="note" class="field" placeholder="Note (optional)">
-      <button class="primary" type="submit">Check Out</button>
+      ${sheet.target === "employee" ? "" : `<select name="jobsite" class="field">${jobs.map((name) => `<option ${sheet.jobsite === name ? "selected" : ""}>${esc(name)}</option>`).join("")}</select><input name="custom" class="field" placeholder="Or type a new jobsite" value="${esc(sheet.custom || "")}">`}
+      <input name="note" class="field" placeholder="Note (optional)" value="${esc(sheet.note || "")}">
+      <button class="primary" type="submit" ${state.busy ? "disabled" : ""}>${state.busy ? "Saving…" : "Check Out"}</button>
       <button class="textbtn" type="button" data-act="close-sheet">Close</button>
     </form></div>`;
   }
@@ -537,7 +564,17 @@ function settingsHtml() {
   </dialog>`;
 }
 
+function captureOpenForm() {
+  const form = document.querySelector("form[data-form='checkout'], form[data-form='use']");
+  if (!form || !state.sheet) return;
+  if (form.jobsite) state.sheet.jobsite = form.jobsite.value;
+  if (form.custom) state.sheet.custom = form.custom.value;
+  if (form.note) state.sheet.note = form.note.value;
+  if (form.qty) state.sheet.qty = form.qty.value;
+}
+
 function render() {
+  captureOpenForm();
   const root = document.querySelector("#app");
   const main = state.screen === "pin" ? renderPin() : state.screen === "app" && state.session ? renderApp() : renderSignIn();
   root.innerHTML = main + sheetHtml() + settingsHtml() + (state.toast ? `<p class="banner">${esc(state.toast)}</p>` : "");
@@ -629,8 +666,11 @@ async function finishPin() {
 }
 
 async function checkout(form) {
+  if (state.busy) return;
+  captureOpenForm();
   const tool = state.sheet?.tool;
-  const jobsite = form.custom.value.trim() || form.jobsite.value;
+  const jobsite = (state.sheet.custom || "").trim() || state.sheet.jobsite || "";
+  const note = state.sheet.note || "";
   const error = jobsiteError(jobsite);
   if (error) {
     state.banner = error;
@@ -638,29 +678,35 @@ async function checkout(form) {
     return;
   }
   state.busy = true;
+  state.banner = "";
+  render();
   try {
-    await apiPost("employeeSaveTool", checkoutPayload(tool, jobsite, state.session.name, form.note.value), state.session.token);
+    await apiPost("employeeSaveTool", checkoutPayload(tool, jobsite, state.session.name, note), state.session.token);
+    state.saveEpoch += 1;
+    state.busy = false;
     state.sheet = null;
-    state.toast = `Checked out ${tool.toolName}`;
+    state.toast = `✓ Checked out ${tool.toolName}`;
     await refresh();
   } catch (error) {
-    state.banner = error.message;
-  } finally {
     state.busy = false;
+    state.banner = "Not saved — Retry";
     render();
   }
 }
 
 async function useItem(form) {
+  if (state.busy) return;
+  captureOpenForm();
   const item = state.sheet.item;
-  const qty = Number(form.qty.value);
+  const qty = Number(state.sheet.qty);
   if (!qty || qty <= 0) {
     state.banner = "Enter a quantity greater than zero.";
     render();
     return;
   }
   const target = state.sheet.target === "employee" ? "employee" : "jobsite";
-  const jobsite = target === "jobsite" ? (form.custom?.value.trim() || form.jobsite?.value || "") : "";
+  const jobsite = target === "jobsite" ? ((state.sheet.custom || "").trim() || state.sheet.jobsite || "") : "";
+  const note = state.sheet.note || "";
   if (target === "jobsite") {
     const error = jobsiteError(jobsite);
     if (error) {
@@ -669,13 +715,19 @@ async function useItem(form) {
       return;
     }
   }
+  state.busy = true;
+  state.banner = "";
+  render();
   try {
-    await apiPost("employeeLogConsumable", logPayload(item, qty, target, jobsite, state.session.name, form.note.value, todaySheetDate()), state.session.token);
+    await apiPost("employeeLogConsumable", logPayload(item, qty, target, jobsite, state.session.name, note, todaySheetDate()), state.session.token);
+    state.saveEpoch += 1;
+    state.busy = false;
     state.sheet = null;
-    state.toast = `Logged ${formatQuantity(qty)} of ${item.name}`;
+    state.toast = `✓ Logged ${formatQuantity(qty)} of ${item.name}`;
     await refresh();
   } catch (error) {
-    state.banner = error.message;
+    state.busy = false;
+    state.banner = "Not saved — Retry";
     render();
   }
 }
@@ -707,26 +759,35 @@ document.addEventListener("click", async (event) => {
   if (event.target.dataset.tab) { state.tab = event.target.dataset.tab; state.query = ""; render(); }
   if (event.target.dataset.reqmode) { state.requestMode = event.target.dataset.reqmode; state.openRequest = null; render(); }
   if (act === "checkout") {
-    state.sheet = { kind: "checkout", tool: state.snapshot.tools.find((tool) => tool.id === el.dataset.id) };
+    if (state.busy) return;
+    state.sheet = { kind: "checkout", tool: state.snapshot.tools.find((tool) => tool.id === el.dataset.id), jobsite: "", custom: "", note: "" };
     render();
   }
   if (act === "return") {
+    if (state.busy) return;
     const tool = state.snapshot.tools.find((row) => row.id === el.dataset.id);
     if (!confirm(`Return ${tool.toolName} to the warehouse?`)) return;
+    state.busy = true;
+    state.banner = "";
+    render();
     try {
       await apiPost("employeeSaveTool", returnPayload(tool), state.session.token);
-      state.toast = `Returned ${tool.toolName}`;
+      state.saveEpoch += 1;
+      state.busy = false;
+      state.toast = `✓ Returned ${tool.toolName}`;
       await refresh();
     } catch (error) {
-      state.banner = error.message;
+      state.busy = false;
+      state.banner = "Not saved — Retry";
       render();
     }
   }
   if (act === "use") {
-    state.sheet = { kind: "use", target: "jobsite", qty: "1", item: state.snapshot.consumables.find((row) => String(row.sheetRow) === el.dataset.row) };
+    if (state.busy) return;
+    state.sheet = { kind: "use", target: "jobsite", qty: "1", jobsite: "", custom: "", note: "", item: state.snapshot.consumables.find((row) => String(row.sheetRow) === el.dataset.row) };
     render();
   }
-  if (event.target.dataset.targetmode) { state.sheet.target = event.target.dataset.targetmode; render(); }
+  if (event.target.dataset.targetmode) { captureOpenForm(); state.sheet.target = event.target.dataset.targetmode; render(); }
   if (act === "close-sheet") { state.sheet = null; render(); }
   if (act === "add-tool" || act === "add-item") { state.sheet = { kind: "pick", what: act === "add-tool" ? "tool" : "item", query: "" }; render(); }
   if (act === "pick") {
@@ -795,6 +856,7 @@ document.addEventListener("submit", (event) => {
   const form = event.target;
   if (form.dataset.form === "checkout" || form.dataset.form === "use") {
     event.preventDefault();
+    if (state.busy) return;
     if (form.dataset.form === "checkout") checkout(form);
     else useItem(form);
   }

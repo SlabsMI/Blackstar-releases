@@ -21,6 +21,7 @@ import {
   certsUnavailable,
   rankCertLeaderboard,
   crewHistoryStep,
+  shouldApplyRefresh,
   INVALID,
 } from "./logic.js";
 
@@ -94,6 +95,8 @@ assert.deepEqual(crewHistoryStep("detail:007", "detail:012"), { replace: "detail
 assert.deepEqual(crewHistoryStep("detail:007", "board"), { go: -1 });
 assert.deepEqual(crewHistoryStep("detail:007", "mine"), { go: -2 });
 assert.deepEqual(crewHistoryStep("board", "mine"), { go: -1 });
+assert.equal(shouldApplyRefresh(1, 1), true);
+assert.equal(shouldApplyRefresh(1, 2), false);
 assert.equal(visibleTools(snap.tools, "available", "Andy", "").length, 1);
 assert.equal(stockLabel("5 tubes", "tube"), "5 tubes");
 const body = envelope("employeeSaveTool", checkoutPayload(snap.tools[0], "Grand Vin", "Andy Kreps", ""), "session-token");

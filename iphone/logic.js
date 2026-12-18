@@ -394,6 +394,10 @@ export function crewHistoryStep(current, next) {
   return { push: next };
 }
 
+export function shouldApplyRefresh(refreshSaveEpoch, currentSaveEpoch) {
+  return refreshSaveEpoch === currentSaveEpoch;
+}
+
 export function rankCertLeaderboard(people) {
   return [...(people || [])].sort((a, b) => {
     const earned = (person) => (person.certs || []).filter((cert) => cert.earned).length;
