@@ -22,6 +22,10 @@ import {
   rankCertLeaderboard,
   crewHistoryStep,
   shouldApplyRefresh,
+  writeActionsEnabled,
+  pinStepFor,
+  pinAction,
+  sessionRole,
   INVALID,
 } from "./logic.js";
 
@@ -50,7 +54,8 @@ assert.equal(canChangeStock(matchEmployee(roster, "002").employee), false);
 assert.equal(matchEmployee(roster, "008").ok, false);
 const kept = refreshedAccess(roster, "001", "pin-session");
 assert.equal(kept.token, "pin-session");
-assert.equal(refreshedAccess(roster, "002", "pin-session").token, null);
+assert.equal(refreshedAccess(roster, "002", "pin-session").token, "pin-session");
+assert.equal(writeActionsEnabled({ role: "employee", token: "pin-session" }), false);
 
 const snap = parseSnapshot({
   ok: true,
@@ -131,5 +136,50 @@ assert.equal(certs.certs[0].name, "Blocking");
 assert.equal(parseCerts({ ok: false, error: "Unknown action: employeeCerts" }).error, "Certs not available yet");
 assert.equal(certsUnavailable("Unknown action: employeeCerts"), true);
 assert.equal(parseCerts({ ok: false, error: "Invalid or inactive employee number" }).error, "Invalid or inactive employee number");
+
+const staffSnap = parseSnapshot({
+  ok: true,
+  staff: [
+    { employeeNumber: "002", employeeName: "Aiden Gill", active: "Yes", role: "employee", isForeman: false, pinSet: false, hasPin: false },
+    { employeeNumber: "007", employeeName: "Doug Houseman", active: "Yes", role: "employee", isForeman: false, pinSet: true, hasPin: true },
+    { employeeNumber: "001", employeeName: "Andy Kreps", active: "Yes", role: "foreman", isForeman: true, pinSet: true, hasPin: true },
+    { employeeNumber: "004", employeeName: "Cody Dalenberg", active: "Yes", role: "foreman", isForeman: true, pinSet: false, hasPin: false },
+    { employeeNumber: "014", employeeName: "Pat Example", active: "No", role: "employee", isForeman: false, pinSet: false, hasPin: false },
+  ],
+  tracker: [],
+  consumables: [],
+  currentJobs: [],
+});
+const aiden = matchEmployee(staffSnap.roster, "002").employee;
+assert.equal(aiden.role, "employee");
+assert.equal(aiden.isForeman, false);
+assert.equal(pinStepFor(aiden), "create");
+assert.equal(pinAction(true), "employeeSetPin");
+assert.equal(sessionRole({ ok: true, role: "employee", isForeman: false }, "employee"), "employee");
+assert.equal(writeActionsEnabled({ role: "employee", isForeman: false, token: "emp-session" }), false);
+
+const doug = matchEmployee(staffSnap.roster, "007").employee;
+assert.equal(pinStepFor(doug), "enter");
+assert.equal(pinAction(false), "employeeSignIn");
+assert.equal(sessionRole({ role: "employee", isForeman: false, session: "emp-session" }, doug.role), "employee");
+assert.equal(canChangeStock(doug), false);
+assert.equal(writeActionsEnabled({ role: sessionRole({ isForeman: false }, "employee"), token: "emp-session" }), false);
+
+const andyStaff = matchEmployee(staffSnap.roster, "001").employee;
+assert.equal(andyStaff.role, "foreman");
+assert.equal(pinStepFor(andyStaff), "enter");
+assert.equal(pinStepFor(matchEmployee(staffSnap.roster, "004").employee), "create");
+assert.equal(sessionRole({ role: "foreman", isForeman: true }, "foreman"), "foreman");
+assert.equal(canChangeStock(andyStaff), true);
+assert.equal(writeActionsEnabled({ role: "foreman", isForeman: true, token: "foreman-session" }), true);
+
+assert.equal(signInError(matchEmployee(staffSnap.roster, "014")), INVALID);
+assert.equal(signInError(matchEmployee(staffSnap.roster, "014")).includes("Pat"), false);
+assert.equal(signInError(matchEmployee(staffSnap.roster, "999")), INVALID);
+
+const needsPin = { ok: false, needsPin: true, error: "Create a PIN first.", employeeNumber: "002" };
+assert.equal(needsPin.needsPin, true);
+assert.equal(needsPin.session, undefined);
+assert.equal(needsPin.needsPin ? "create" : pinStepFor(aiden), "create");
 
 console.log("web logic tests passed");

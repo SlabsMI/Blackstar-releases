@@ -69,6 +69,25 @@ function field(obj, names) {
   return "";
 }
 
+function staffFromJson(value) {
+  if (!Array.isArray(value)) return [];
+  return value.map((row) => {
+    const number = normalizeNumber(field(row, ["employeeNumber", "number", "Employee Number"]));
+    const name = field(row, ["employeeName", "name", "Employee Name"]);
+    if (!number || !name) return null;
+    const foreman = row.isForeman === true || String(row.role || "").toLowerCase() === "foreman";
+    return {
+      number,
+      name,
+      active: String(field(row, ["active", "Active"])).toLowerCase() === "yes",
+      notes: field(row, ["notes", "Notes"]),
+      role: foreman ? "foreman" : "employee",
+      isForeman: foreman,
+      pinSet: row.pinSet === true || row.hasPin === true,
+    };
+  }).filter(Boolean);
+}
+
 function peopleFromJson(value, role) {
   if (!Array.isArray(value) || !value.length) return [];
   if (Array.isArray(value[0])) return parsePeople(value, role);
@@ -102,14 +121,34 @@ export function mergeRoster(employees, foremen) {
 }
 
 export function canChangeStock(person) {
-  return !!person && person.role === "foreman" && person.active;
+  if (!person) return false;
+  const foreman = person.isForeman === true || person.role === "foreman";
+  const active = person.active !== false && person.active !== "No";
+  return foreman && active;
+}
+
+export function writeActionsEnabled(session) {
+  return canChangeStock(session) && !!session?.token;
+}
+
+export function pinStepFor(person) {
+  return person?.pinSet ? "enter" : "create";
+}
+
+export function pinAction(creating) {
+  return creating ? "employeeSetPin" : "employeeSignIn";
+}
+
+export function sessionRole(data, fallback) {
+  if (data?.isForeman === true || data?.role === "foreman") return "foreman";
+  if (data?.isForeman === false || data?.role === "employee") return "employee";
+  return fallback === "foreman" ? "foreman" : "employee";
 }
 
 export function refreshedAccess(roster, number, token) {
   const result = matchEmployee(roster, number);
   if (!result.ok) return null;
-  const person = result.employee;
-  return { employee: person, token: person.role === "foreman" && token ? token : null };
+  return { employee: result.employee, token: token || null };
 }
 
 function looksLikeJobsite(raw) {
@@ -357,9 +396,10 @@ export function envelope(action, payload, session) {
 }
 
 export function parseSnapshot(data) {
-  const employeesPresent = data && Object.prototype.hasOwnProperty.call(data, "employees") && data.employees != null;
+  const staffPresent = Array.isArray(data?.staff);
+  const employeesPresent = staffPresent || (data && Object.prototype.hasOwnProperty.call(data, "employees") && data.employees != null);
   const foremenPresent = data && Object.prototype.hasOwnProperty.call(data, "foremen") && data.foremen != null;
-  const employees = employeesPresent ? peopleFromJson(data.employees, "employee") : [];
+  const employees = !staffPresent && employeesPresent ? peopleFromJson(data.employees, "employee") : [];
   const foremen = foremenPresent ? peopleFromJson(data.foremen, "foreman") : null;
   return {
     ok: data?.ok !== false,
@@ -368,7 +408,7 @@ export function parseSnapshot(data) {
     tools: parseTools(data?.tracker),
     consumables: parseConsumables(data?.consumables),
     jobsites: collectJobsites(data?.tracker, data?.currentJobs),
-    roster: employeesPresent ? mergeRoster(employees, foremen) : [],
+    roster: staffPresent ? staffFromJson(data.staff) : employeesPresent ? mergeRoster(employees, foremen) : [],
     employeesPresent,
   };
 }
