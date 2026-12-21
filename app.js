@@ -1,11 +1,12 @@
 import {
-  WEB_APP_URL, SEP, typedDigits, matchEmployee, signInError, canChangeStock, parseSnapshot,
+  WEB_APP_URL, SEP, typedDigits, matchEmployee, signInError, parseSnapshot,
   visibleTools, statusLabel, isMine, isBroken, isWarehouse, showCheckedOut, displayJobsite, stockLabel, assignedUnit, jobsiteError,
   checkoutPayload, returnPayload, logPayload, envelope, todaySheetDate, requestFormError,
   isUpcoming, formatQuantity, parseCerts, certsUnavailable, parseLeaderboard, rankCertLeaderboard, crewHistoryStep, shouldApplyRefresh,
-} from "./logic.js?v=1.0.25";
+  writeActionsEnabled, pinStepFor, pinAction, sessionRole,
+} from "./logic.js?v=1.0.26";
 
-const VERSION = "1.0.25";
+const VERSION = "1.0.26";
 const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "C", "0", "⌫"];
 const state = {
   screen: "signin",
@@ -100,15 +101,18 @@ function applyPull(data) {
       state.banner = "That employee is not active on the roster.";
       return;
     }
-    const token = person.role === "foreman" ? state.session.token : null;
-    if (person.role === "foreman" && !token) {
+    const token = state.session.token || null;
+    if (!token) {
       state.pending = person;
-      state.creatingPin = !person.pinSet;
+      state.creatingPin = pinStepFor(person) === "create";
+      state.pin = "";
+      state.confirm = "";
+      state.confirming = false;
       state.screen = "pin";
       saveSession(null);
       return;
     }
-    saveSession({ ...state.session, name: person.name, role: person.role, token });
+    saveSession({ ...state.session, name: person.name, role: person.role, isForeman: person.role === "foreman", token });
   }
 }
 
@@ -175,7 +179,7 @@ async function loadLeaderboard() {
 }
 
 async function loadRequests() {
-  if (!state.session?.token) {
+  if (state.session?.role !== "foreman" || !state.session?.token) {
     state.requests = [];
     return;
   }
@@ -217,7 +221,7 @@ function renderPin() {
     <h1>${title}</h1>
     <p class="muted">Employee #${esc(state.pending?.number || "")}</p>
     <div class="digits pin">${shown ? "•".repeat(shown.length) : "––––"}</div>
-    <p class="help">Choose a 4-digit PIN. If an admin clears the PIN cell on the Foremen sheet, you set a new one the next time you sign in.</p>
+    <p class="help">Choose a 4-digit PIN. If an admin clears your PIN, you set a new one the next time you sign in.</p>
     ${state.error ? `<p class="danger">${esc(state.error)}</p>` : ""}
     ${keypad("pin")}
     <button class="primary" data-act="pin-next" ${shown.length === 4 && !state.pinBusy ? "" : "disabled"}>${
@@ -239,7 +243,7 @@ function toolCards() {
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(tool);
   });
-  const write = canChangeStock(state.session);
+  const write = writeActionsEnabled(state.session);
   let html = `<input class="search" data-query="tools" placeholder="Search name, code, or category" value="${esc(state.query)}">
     <div class="seg">
       ${["available", "mine", "all"].map((id) => `<button type="button" data-filter="${id}" class="${state.filter === id ? "on" : ""}">${id === "available" ? "Available" : id === "mine" ? "My Tools" : "All"}</button>`).join("")}
@@ -275,7 +279,7 @@ function toolCards() {
 function consumableCards() {
   const q = state.query.toLowerCase();
   const items = (state.snapshot?.consumables || []).filter((item) => !q || `${item.name} ${item.category}`.toLowerCase().includes(q));
-  const write = canChangeStock(state.session);
+  const write = writeActionsEnabled(state.session);
   let html = `<input class="search" data-query="consumables" placeholder="Search item or category" value="${esc(state.query)}">`;
   if (!items.length) html += `<p class="muted" style="padding:0 16px">No consumables match.</p>`;
   let last = "";
@@ -423,7 +427,7 @@ function certCards() {
 function requestCards() {
   const today = new Date().toISOString().slice(0, 10);
   const rows = state.requests || [];
-  const write = canChangeStock(state.session);
+  const write = writeActionsEnabled(state.session);
   if (!write) return `<p class="muted" style="padding:16px">Requests are for foremen.</p>`;
   let html = `<div class="seg">
     <button type="button" data-reqmode="new" class="${state.requestMode === "new" ? "on" : ""}">New Request</button>
@@ -478,7 +482,7 @@ function requestDetail(id) {
 
 function renderApp() {
   const session = state.session;
-  const write = canChangeStock(session);
+  const write = writeActionsEnabled(session);
   const title = `${session.name}${SEP}#${session.number}${SEP}${session.role === "foreman" ? "Foreman" : "Employee"}`;
   const body = state.tab === "tools" ? toolCards() : state.tab === "consumables" ? consumableCards() : state.tab === "certs" ? certCards() : requestCards();
   return `<header class="header"><div class="header-row"><div>
@@ -605,21 +609,13 @@ async function signIn() {
     return;
   }
   const person = result.employee;
-  if (person.role === "foreman") {
-    state.pending = person;
-    state.creatingPin = !person.pinSet;
-    state.pin = "";
-    state.confirm = "";
-    state.confirming = false;
-    state.screen = "pin";
-    render();
-    return;
-  }
-  saveSession({ number: person.number, name: person.name, role: "employee", token: null });
-  state.screen = "app";
-  state.digits = "";
+  state.pending = person;
+  state.creatingPin = pinStepFor(person) === "create";
+  state.pin = "";
+  state.confirm = "";
+  state.confirming = false;
+  state.screen = "pin";
   render();
-  loadCerts().then(render);
 }
 
 async function finishPin() {
@@ -640,22 +636,26 @@ async function finishPin() {
   try {
     const payload = { employeeNumber: state.pending.number, pin: state.pin };
     if (creating) payload.confirm = state.confirm;
-    const data = await apiPost(creating ? "foremanSetPin" : "foremanSignIn", payload);
+    const data = await apiPost(pinAction(creating), payload);
     if (data.needsPin) {
       state.creatingPin = true;
       state.confirming = false;
       state.pin = "";
+      state.confirm = "";
       return;
     }
+    const role = sessionRole(data, state.pending.role);
     saveSession({
-      number: data.employeeNumber || state.pending.number,
-      name: data.employeeName || state.pending.name,
-      role: "foreman",
+      number: data.employeeNumber || data.number || state.pending.number,
+      name: data.employeeName || data.name || state.pending.name,
+      role,
+      isForeman: role === "foreman",
       token: data.session,
     });
     state.screen = "app";
     state.pending = null;
-    await loadRequests().catch(() => {});
+    state.digits = "";
+    if (role === "foreman") await loadRequests().catch(() => {});
     await loadCerts().catch(() => {});
   } catch (error) {
     state.error = error.message || "Couldn't sign in.";
@@ -666,7 +666,7 @@ async function finishPin() {
 }
 
 async function checkout(form) {
-  if (state.busy) return;
+  if (state.busy || !writeActionsEnabled(state.session)) return;
   captureOpenForm();
   const tool = state.sheet?.tool;
   const jobsite = (state.sheet.custom || "").trim() || state.sheet.jobsite || "";
@@ -695,7 +695,7 @@ async function checkout(form) {
 }
 
 async function useItem(form) {
-  if (state.busy) return;
+  if (state.busy || !writeActionsEnabled(state.session)) return;
   captureOpenForm();
   const item = state.sheet.item;
   const qty = Number(state.sheet.qty);
@@ -759,12 +759,12 @@ document.addEventListener("click", async (event) => {
   if (event.target.dataset.tab) { state.tab = event.target.dataset.tab; state.query = ""; render(); }
   if (event.target.dataset.reqmode) { state.requestMode = event.target.dataset.reqmode; state.openRequest = null; render(); }
   if (act === "checkout") {
-    if (state.busy) return;
+    if (state.busy || !writeActionsEnabled(state.session)) return;
     state.sheet = { kind: "checkout", tool: state.snapshot.tools.find((tool) => tool.id === el.dataset.id), jobsite: "", custom: "", note: "" };
     render();
   }
   if (act === "return") {
-    if (state.busy) return;
+    if (state.busy || !writeActionsEnabled(state.session)) return;
     const tool = state.snapshot.tools.find((row) => row.id === el.dataset.id);
     if (!confirm(`Return ${tool.toolName} to the warehouse?`)) return;
     state.busy = true;
@@ -783,7 +783,7 @@ document.addEventListener("click", async (event) => {
     }
   }
   if (act === "use") {
-    if (state.busy) return;
+    if (state.busy || !writeActionsEnabled(state.session)) return;
     state.sheet = { kind: "use", target: "jobsite", qty: "1", jobsite: "", custom: "", note: "", item: state.snapshot.consumables.find((row) => String(row.sheetRow) === el.dataset.row) };
     render();
   }
@@ -807,6 +807,7 @@ document.addEventListener("click", async (event) => {
   }
   if (act === "drop-item") { state.draft.items.splice(Number(el.dataset.index), 1); render(); }
   if (act === "submit-request") {
+    if (!writeActionsEnabled(state.session)) return;
     const jobsite = state.draft.custom.trim() || state.draft.jobsite;
     const error = requestFormError(jobsite, state.draft.date, state.draft.items.length, new Date().toISOString().slice(0, 10));
     if (error) { state.banner = error; render(); return; }
@@ -827,6 +828,7 @@ document.addEventListener("click", async (event) => {
   if (act === "open-request") { state.openRequest = el.dataset.id; render(); }
   if (act === "close-request") { state.openRequest = null; render(); }
   if (act === "cancel-request") {
+    if (!writeActionsEnabled(state.session)) return;
     try {
       await apiPost("foremanCancelRequest", { requestId: el.dataset.id }, state.session.token);
       state.openRequest = null;
@@ -867,6 +869,16 @@ const cached = loadCache();
 if (cached) {
   try { applyPull(cached); } catch { /* ignore a stale cache */ }
 }
-if (state.session) state.screen = "app";
+if (state.session && !state.session.token) {
+  const person = (state.snapshot?.roster || []).find((row) => row.number === state.session.number);
+  saveSession(null);
+  if (person?.active) {
+    state.pending = person;
+    state.creatingPin = pinStepFor(person) === "create";
+    state.screen = "pin";
+  } else {
+    state.screen = "signin";
+  }
+} else if (state.session) state.screen = "app";
 render();
 refresh();
