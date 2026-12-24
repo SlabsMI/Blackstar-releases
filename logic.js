@@ -438,6 +438,44 @@ export function shouldApplyRefresh(refreshSaveEpoch, currentSaveEpoch) {
   return refreshSaveEpoch === currentSaveEpoch;
 }
 
+export function batchCheckoutEligible(tool) {
+  return !!tool && !isBroken(tool.jobsite);
+}
+
+export function batchMineEligible(tool, employeeName) {
+  return isMine(tool, employeeName);
+}
+
+export function batchToolsMessage(updated, attempted) {
+  if (updated <= 0) return "Not saved — Retry";
+  if (updated === attempted) return `Updated ${updated} tools`;
+  return `Updated ${updated} of ${attempted} tools`;
+}
+
+export function batchConsumablesMessage(logged, attempted) {
+  if (logged <= 0) return "Not saved — Retry";
+  if (logged === attempted) return `Logged ${logged} consumables`;
+  return `Logged ${logged} of ${attempted} consumables`;
+}
+
+export function batchQuantitiesReady(quantities, selectedRows) {
+  if (!selectedRows || !selectedRows.length) return false;
+  return selectedRows.every((row) => {
+    const quantity = Number(quantities?.[row]);
+    return Number.isFinite(quantity) && quantity > 0;
+  });
+}
+
+/** Press-and-hold timing used by the iPhone tool and consumable cards. */
+export const HOLD_MS = 450;
+export const HOLD_MOVE_PX = 10;
+
+export function holdMovedTooFar(startX, startY, x, y) {
+  const dx = x - startX;
+  const dy = y - startY;
+  return (dx * dx + dy * dy) > HOLD_MOVE_PX * HOLD_MOVE_PX;
+}
+
 export function rankCertLeaderboard(people) {
   return [...(people || [])].sort((a, b) => {
     const earned = (person) => (person.certs || []).filter((cert) => cert.earned).length;
