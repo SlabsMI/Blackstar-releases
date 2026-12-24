@@ -6,9 +6,9 @@ import {
   writeActionsEnabled, pinStepFor, pinAction, sessionRole,
   batchCheckoutEligible, batchMineEligible, batchToolsMessage, batchConsumablesMessage, batchQuantitiesReady,
   holdMovedTooFar, HOLD_MS,
-} from "./logic.js?v=1.0.27";
+} from "./logic.js?v=1.0.28";
 
-const VERSION = "1.0.27";
+const VERSION = "1.0.28";
 const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "C", "0", "⌫"];
 const state = {
   screen: "signin",
