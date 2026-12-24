@@ -26,6 +26,13 @@ import {
   pinStepFor,
   pinAction,
   sessionRole,
+  batchCheckoutEligible,
+  batchMineEligible,
+  batchToolsMessage,
+  batchConsumablesMessage,
+  batchQuantitiesReady,
+  holdMovedTooFar,
+  HOLD_MS,
   INVALID,
 } from "./logic.js";
 
@@ -181,5 +188,20 @@ const needsPin = { ok: false, needsPin: true, error: "Create a PIN first.", empl
 assert.equal(needsPin.needsPin, true);
 assert.equal(needsPin.session, undefined);
 assert.equal(needsPin.needsPin ? "create" : pinStepFor(aiden), "create");
+
+assert.equal(batchCheckoutEligible({ jobsite: "Warehouse" }), true);
+assert.equal(batchCheckoutEligible({ jobsite: "Broken" }), false);
+assert.equal(batchMineEligible({ jobsite: "Grand Vin", employee: "Andy Kreps" }, "Andy Kreps"), true);
+assert.equal(batchMineEligible({ jobsite: "Grand Vin", employee: "Cody Dalenberg" }, "Andy Kreps"), false);
+assert.equal(batchToolsMessage(5, 5), "Updated 5 tools");
+assert.equal(batchToolsMessage(2, 5), "Updated 2 of 5 tools");
+assert.equal(batchToolsMessage(0, 5), "Not saved — Retry");
+assert.equal(batchConsumablesMessage(3, 3), "Logged 3 consumables");
+assert.equal(batchQuantitiesReady({ 4: "2", 8: "1.5" }, [4, 8]), true);
+assert.equal(batchQuantitiesReady({ 4: "2", 8: "0" }, [4, 8]), false);
+assert.equal(writeActionsEnabled({ role: "employee", token: "employee-session" }), false);
+assert.equal(HOLD_MS, 450);
+assert.equal(holdMovedTooFar(0, 0, 6, 6), false);
+assert.equal(holdMovedTooFar(0, 0, 11, 0), true);
 
 console.log("web logic tests passed");
