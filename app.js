@@ -1025,6 +1025,7 @@ function endHold() {
   clearTimeout(holdTimer);
   holdTimer = null;
   holdStart = null;
+  if (suppressClick) setTimeout(() => { suppressClick = false; }, 350);
 }
 
 document.addEventListener("pointerdown", beginHold);
