@@ -87,7 +87,6 @@ h1 { font-size: 28px; line-height: 1.2; margin: 0; color: var(--ink); }
 .chip { border-radius: 999px; padding: 3px 8px; font-size: 11px; font-weight: 800; white-space: nowrap; }
 .chip.good { background: var(--good-bg); color: var(--good); }
 .chip.warn { background: var(--warn-bg); color: var(--warn); }
-.chip.info { background: var(--nav); color: var(--accent); }
 .chip.bad { background: #fef2f2; color: var(--danger); }
 .chip.stock { background: var(--stock); border: 1px solid #e2e8f0; color: var(--strong); }
 .group { margin: 8px 16px 4px; color: #9a6e00; font-size: 13px; font-weight: 800; letter-spacing: 1px; text-transform: uppercase; }
