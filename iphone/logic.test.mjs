@@ -34,6 +34,7 @@ import {
   holdMovedTooFar,
   HOLD_MS,
   normalizeTheme,
+  localIsoDate,
   INVALID,
 } from "./logic.js";
 
@@ -209,5 +210,7 @@ assert.equal(normalizeTheme("dark"), "dark");
 assert.equal(normalizeTheme("light"), "light");
 assert.equal(normalizeTheme(null), "light");
 assert.equal(normalizeTheme("nope"), "light");
+assert.equal(localIsoDate(new Date(2026, 11, 26, 21, 30)), "2026-12-26");
+assert.equal(localIsoDate(new Date(2026, 0, 5, 0, 15)), "2026-01-05");
 
 console.log("web logic tests passed");

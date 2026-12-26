@@ -94,6 +94,7 @@ h1 { font-size: 28px; line-height: 1.2; margin: 0; color: var(--ink); }
 .header-row { display: flex; align-items: center; }
 .header-row > div { flex: 1; }
 .banner { margin: 8px 16px; background: var(--danger-bg); color: var(--danger); border-radius: 10px; padding: 10px 12px; }
+.toast { margin: 8px 16px; background: var(--good-bg); color: var(--good); border-radius: 10px; padding: 10px 12px; font-weight: 700; }
 .pane { flex: 1; min-height: 0; overflow: auto; padding-bottom: 20px; }
 .seg, .nav {
   display: flex; gap: 8px; background: transparent; border-radius: 0; padding: 0; margin: 8px 16px;
@@ -106,7 +107,8 @@ h1 { font-size: 28px; line-height: 1.2; margin: 0; color: var(--ink); }
 .nav button { border-radius: 10px; }
 .nav button.on { background: var(--button); color: var(--on-accent); }
 .badge { display: inline-block; font-size: 8px; letter-spacing: 0.4px; color: var(--gold-title); background: rgba(195,141,1,0.28); border-radius: 999px; padding: 1px 5px; }
-.nav button.on .badge { color: #f5d061; }
+.nav button.on .badge { color: #0b0f17; background: #f8fafc; }
+html[data-theme="dark"] .nav button.on .badge { color: #0b0f17; background: #f8fafc; }
 .search, .field, select.field {
   width: calc(100% - 32px); margin: 0 16px 8px; height: 44px; border-radius: 999px; border: 1px solid var(--line);
   background: var(--card); color: var(--ink); padding: 0 16px;
@@ -145,14 +147,14 @@ h1 { font-size: 28px; line-height: 1.2; margin: 0; color: var(--ink); }
   margin: 0 16px 8px; padding: 8px 10px; background: var(--card); border: 1px solid var(--line); border-radius: 10px;
 }
 .batch-bar { position: sticky; bottom: 0; }
-.batch-bar .compact.move { background: #334155; }
+.batch-bar .compact.move { background: #334155; color: #f8fafc; }
 .batch-qty { display: flex; flex-direction: column; gap: 4px; }
 .tool-card strong { display: block; font-size: 15px; line-height: 1.2; font-weight: 650; overflow-wrap: anywhere; }
 .tool-card small { display: block; color: var(--muted); font-size: 12px; line-height: 1.2; overflow-wrap: anywhere; }
 .tool-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-top: 4px; }
 .tool-actions .chip { white-space: normal; max-width: 100%; }
 .tool-actions .compact { height: auto; min-height: 32px; padding: 4px 10px; font-size: 12px; line-height: 1.2; }
-.tool-actions .compact.move { background: #334155; }
+.tool-actions .compact.move { background: #334155; color: #f8fafc; }
 .stock-fig { display: flex; flex-direction: column; align-items: flex-end; gap: 1px; }
 .sheet .stock-fig { align-items: flex-start; }
 .in-stock { color: var(--muted); font-size: 10px; font-weight: 800; line-height: 1.1; }
