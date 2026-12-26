@@ -438,6 +438,10 @@ export function shouldApplyRefresh(refreshSaveEpoch, currentSaveEpoch) {
   return refreshSaveEpoch === currentSaveEpoch;
 }
 
+export function normalizeTheme(value) {
+  return value === "dark" ? "dark" : "light";
+}
+
 export function batchCheckoutEligible(tool) {
   return !!tool && !isBroken(tool.jobsite);
 }

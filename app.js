@@ -5,7 +5,7 @@ import {
   isUpcoming, formatQuantity, parseCerts, certsUnavailable, parseLeaderboard, rankCertLeaderboard, crewHistoryStep, shouldApplyRefresh,
   writeActionsEnabled, pinStepFor, pinAction, sessionRole,
   batchCheckoutEligible, batchMineEligible, batchToolsMessage, batchConsumablesMessage, batchQuantitiesReady,
-  holdMovedTooFar, HOLD_MS,
+  holdMovedTooFar, HOLD_MS, normalizeTheme,
 } from "./logic.js?v=1.0.29";
 
 const VERSION = "1.0.29";
@@ -45,7 +45,16 @@ const state = {
   selectMode: "",
   selectedTools: [],
   selectedItems: [],
+  theme: "light",
 };
+
+function applyTheme(theme) {
+  state.theme = normalizeTheme(theme);
+  document.documentElement.dataset.theme = state.theme;
+  localStorage.setItem("blackstar.theme", state.theme);
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute("content", state.theme === "dark" ? "#0B0F17" : "#F8FAFC");
+}
 
 function loadSession() {
   try { return JSON.parse(localStorage.getItem("blackstar.session") || "null"); } catch { return null; }
@@ -616,6 +625,10 @@ function settingsHtml() {
     <p class="muted">${state.snapshot?.syncedAt ? `Synced ${esc(state.snapshot.syncedAt)}` : "Not synced yet"}</p>
     <button class="textbtn" data-act="refresh">Sync now</button>
     <p>Version ${VERSION}</p>
+    <div class="seg theme-switch">
+      <button type="button" data-theme-choice="light" class="${state.theme === "light" ? "on" : ""}">Light</button>
+      <button type="button" data-theme-choice="dark" class="${state.theme === "dark" ? "on" : ""}">Dark</button>
+    </div>
     <button class="textbtn" data-act="reload">Check for updates</button>
     ${state.session ? `<button class="textbtn" data-act="signout">Sign out</button>` : ""}
     <button class="textbtn" data-act="close-settings">Close</button>
@@ -819,6 +832,11 @@ document.addEventListener("click", async (event) => {
   }
   const act = event.target.closest("[data-act]")?.dataset.act;
   const el = event.target.closest("[data-act]");
+  if (event.target.closest("[data-theme-choice]")) {
+    applyTheme(event.target.closest("[data-theme-choice]").dataset.themeChoice);
+    render();
+    return;
+  }
   if (act === "settings") { state.settings = true; render(); }
   if (act === "close-settings") { state.settings = false; render(); }
   if (act === "signin") signIn();
@@ -1171,6 +1189,7 @@ async function logBatchItems() {
   }
 }
 
+applyTheme(localStorage.getItem("blackstar.theme"));
 state.session = loadSession();
 const cached = loadCache();
 if (cached) {
