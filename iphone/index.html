@@ -8,6 +8,13 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="Employees">
   <meta name="theme-color" content="#F8FAFC">
+  <script>
+    try {
+      var theme = localStorage.getItem("blackstar.theme") === "dark" ? "dark" : "light";
+      document.documentElement.dataset.theme = theme;
+      if (theme === "dark") document.querySelector('meta[name="theme-color"]').setAttribute("content", "#0B0F17");
+    } catch (e) {}
+  </script>
   <title>Blackstar Employees</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">

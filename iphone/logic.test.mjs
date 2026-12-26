@@ -33,6 +33,7 @@ import {
   batchQuantitiesReady,
   holdMovedTooFar,
   HOLD_MS,
+  normalizeTheme,
   INVALID,
 } from "./logic.js";
 
@@ -203,5 +204,10 @@ assert.equal(writeActionsEnabled({ role: "employee", token: "employee-session" }
 assert.equal(HOLD_MS, 450);
 assert.equal(holdMovedTooFar(0, 0, 6, 6), false);
 assert.equal(holdMovedTooFar(0, 0, 11, 0), true);
+
+assert.equal(normalizeTheme("dark"), "dark");
+assert.equal(normalizeTheme("light"), "light");
+assert.equal(normalizeTheme(null), "light");
+assert.equal(normalizeTheme("nope"), "light");
 
 console.log("web logic tests passed");
