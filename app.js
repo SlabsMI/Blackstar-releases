@@ -1,7 +1,7 @@
 import {
   WEB_APP_URL, SEP, typedDigits, matchEmployee, signInError, parseSnapshot,
   visibleTools, statusLabel, isMine, isBroken, isWarehouse, showCheckedOut, displayJobsite, stockLabel, assignedUnit, jobsiteError,
-  checkoutPayload, returnPayload, logPayload, envelope, todaySheetDate, requestFormError,
+  checkoutPayload, returnPayload, logPayload, envelope, todaySheetDate, localIsoDate, requestFormError,
   isUpcoming, formatQuantity, parseCerts, certsUnavailable, parseLeaderboard, rankCertLeaderboard, crewHistoryStep, shouldApplyRefresh,
   writeActionsEnabled, pinStepFor, pinAction, sessionRole,
   batchCheckoutEligible, batchMineEligible, batchToolsMessage, batchConsumablesMessage, batchQuantitiesReady,
@@ -36,7 +36,7 @@ const state = {
   requestMode: "new",
   openRequest: null,
   draft: { jobsite: "", custom: "", date: "", method: "Pickup", notes: "", items: [] },
-  picker: null,
+  requestsError: "",
   certs: null,
   certView: "mine",
   leaderboard: [],
@@ -141,7 +141,13 @@ async function refresh() {
     if (!shouldApplyRefresh(epoch, state.saveEpoch) || seq !== state.refreshSeq || state.busy) return;
     applyPull(data);
     if (!shouldApplyRefresh(epoch, state.saveEpoch) || seq !== state.refreshSeq || state.busy) return;
-    if (state.session?.role === "foreman" && state.session.token) await loadRequests();
+    if (state.session?.role === "foreman" && state.session.token) {
+      try {
+        await loadRequests();
+      } catch (error) {
+        state.requestsError = error.message || "Couldn't load requests.";
+      }
+    }
     if (!shouldApplyRefresh(epoch, state.saveEpoch) || seq !== state.refreshSeq || state.busy) return;
     if (state.session) await loadCerts();
   } catch (error) {
@@ -195,10 +201,12 @@ async function loadLeaderboard() {
 async function loadRequests() {
   if (state.session?.role !== "foreman" || !state.session?.token) {
     state.requests = [];
+    state.requestsError = "";
     return;
   }
   const data = await apiPost("foremanListRequests", {}, state.session.token);
   state.requests = data.requests || [];
+  state.requestsError = "";
 }
 
 function esc(value) {
@@ -458,7 +466,7 @@ function certCards() {
 }
 
 function requestCards() {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localIsoDate();
   const rows = state.requests || [];
   const write = writeActionsEnabled(state.session);
   if (!write) return `<p class="muted" style="padding:16px">Requests are for foremen.</p>`;
@@ -472,6 +480,7 @@ function requestCards() {
   const past = rows.filter((row) => !isUpcoming(row, today));
   const block = (title, list) => list.length ? `<div class="group">${title}</div>` + list.map((row) => `<article class="card" data-act="open-request" data-id="${esc(row.id)}" style="cursor:pointer"><div class="grow"><strong>${esc(row.jobsite)}</strong><small>${esc(row.id)} · ${esc(row.neededBy)} · ${(row.items || []).length} items<br>${esc((row.items || []).slice(0, 2).map((item) => item.name).join(", "))}</small></div>${chip(row.status || "Pending", row.status === "Denied" ? "bad" : row.status === "Picked Up" ? "good" : "warn")}</article>`).join("") : "";
   html += block("UPCOMING", upcoming) + block("PAST", past);
+  if (state.requestsError) html += `<p class="danger" style="padding:0 16px">${esc(state.requestsError)}</p>`;
   if (!rows.length) html += `<p class="muted" style="padding:0 16px">No requests yet.</p>`;
   return html;
 }
@@ -484,7 +493,7 @@ function requestForm() {
     <select class="field" data-draft="jobsite">${["<option value=''>Choose jobsite</option>", ...jobs.map((name) => `<option ${draft.jobsite === name ? "selected" : ""}>${esc(name)}</option>`)].join("")}</select>
     <input class="field" data-draft="custom" placeholder="Or type a new jobsite" value="${esc(draft.custom)}">
     <label>Needed by</label>
-    <input class="field" type="date" data-draft="date" value="${esc(draft.date)}" min="${new Date().toISOString().slice(0, 10)}">
+    <input class="field" type="date" data-draft="date" value="${esc(draft.date)}" min="${localIsoDate()}">
     <div class="seg">
       <button type="button" data-method="Pickup" class="${draft.method === "Pickup" ? "on" : ""}">Pickup at warehouse</button>
       <button type="button" data-method="Delivery" class="${draft.method === "Delivery" ? "on" : ""}">Deliver to jobsite</button>
@@ -492,7 +501,7 @@ function requestForm() {
     ${draft.items.map((item, index) => `<article class="card"><div class="grow"><strong>${esc(item.name)}</strong><small>${esc(item.type)} · qty ${esc(item.qty)}</small></div><button class="textbtn" data-act="drop-item" data-index="${index}">x</button></article>`).join("")}
     <div class="row" style="padding:0 16px"><button class="compact" data-act="add-tool" type="button">+ Add Tool</button><button class="compact" data-act="add-item" type="button">+ Add Consumable</button></div>
     <input class="field" data-draft="notes" placeholder="Notes (optional)" value="${esc(draft.notes)}">
-    <button class="primary" data-act="submit-request" style="margin:0 16px">Submit Request</button>
+    <button class="primary" data-act="submit-request" style="margin:0 16px" ${state.busy ? "disabled" : ""}>${state.busy ? "Saving…" : "Submit Request"}</button>
   </div>`;
 }
 
@@ -509,7 +518,7 @@ function requestDetail(id) {
     ${(row.items || []).map((item) => `<article class="card"><div class="grow"><strong>${esc(item.name)}</strong><small>Qty ${esc(item.qty)} · ${esc(item.status || "Pending")}</small></div></article>`).join("")}
     <p><strong>Your notes</strong><br>${esc(row.notes || "None")}</p>
     <p><strong>Warehouse note</strong><br>${esc(row.warehouseNote || "None")}</p>
-    ${pending ? `<button class="primary" data-act="cancel-request" data-id="${esc(row.id)}">Cancel Request</button>` : ""}
+    ${pending ? `<button class="primary" data-act="cancel-request" data-id="${esc(row.id)}" ${state.busy ? "disabled" : ""}>${state.busy ? "Saving…" : "Cancel Request"}</button>` : ""}
   </div>`;
 }
 
@@ -652,7 +661,17 @@ function render() {
   captureOpenForm();
   const root = document.querySelector("#app");
   const main = state.screen === "pin" ? renderPin() : state.screen === "app" && state.session ? renderApp() : renderSignIn();
-  root.innerHTML = main + sheetHtml() + settingsHtml() + (state.toast ? `<p class="banner">${esc(state.toast)}</p>` : "");
+  root.innerHTML = main + sheetHtml() + settingsHtml() + (state.toast ? `<p class="toast">${esc(state.toast)}</p>` : "");
+}
+
+let toastTimer = null;
+function showToast(text) {
+  state.toast = text;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    state.toast = "";
+    render();
+  }, 3500);
 }
 
 function pressKey(target, key) {
@@ -756,7 +775,7 @@ async function checkout(form) {
     state.saveEpoch += 1;
     state.busy = false;
     state.sheet = null;
-    state.toast = `✓ Checked out ${tool.toolName}`;
+    showToast(`✓ Checked out ${tool.toolName}`);
     await refresh();
   } catch (error) {
     state.busy = false;
@@ -794,7 +813,7 @@ async function useItem(form) {
     state.saveEpoch += 1;
     state.busy = false;
     state.sheet = null;
-    state.toast = `✓ Logged ${formatQuantity(qty)} of ${item.name}`;
+    showToast(`✓ Logged ${formatQuantity(qty)} of ${item.name}`);
     await refresh();
   } catch (error) {
     state.busy = false;
@@ -901,7 +920,7 @@ document.addEventListener("click", async (event) => {
       await apiPost("employeeSaveTool", returnPayload(tool), state.session.token);
       state.saveEpoch += 1;
       state.busy = false;
-      state.toast = `✓ Returned ${tool.toolName}`;
+      showToast(`✓ Returned ${tool.toolName}`);
       await refresh();
     } catch (error) {
       state.busy = false;
@@ -934,35 +953,45 @@ document.addEventListener("click", async (event) => {
   }
   if (act === "drop-item") { state.draft.items.splice(Number(el.dataset.index), 1); render(); }
   if (act === "submit-request") {
-    if (!writeActionsEnabled(state.session)) return;
+    if (state.busy || !writeActionsEnabled(state.session)) return;
     const jobsite = state.draft.custom.trim() || state.draft.jobsite;
-    const error = requestFormError(jobsite, state.draft.date, state.draft.items.length, new Date().toISOString().slice(0, 10));
+    const error = requestFormError(jobsite, state.draft.date, state.draft.items.length, localIsoDate());
     if (error) { state.banner = error; render(); return; }
+    state.busy = true;
+    state.banner = "";
+    render();
     try {
       const data = await apiPost("foremanSubmitRequest", {
         jobsite, neededBy: state.draft.date, method: state.draft.method, notes: state.draft.notes,
         items: state.draft.items.map((item) => ({ type: item.type, name: item.name, code: item.code, category: item.category, qty: item.qty })),
       }, state.session.token);
-      state.toast = `Request ${data.requestId || ""} submitted`;
+      showToast(`Request ${data.requestId || ""} submitted`);
       state.draft = { jobsite: "", custom: "", date: "", method: "Pickup", notes: "", items: [] };
       state.requestMode = "mine";
-      await loadRequests();
+      try { await loadRequests(); } catch (error) { state.requestsError = error.message || "Couldn't load requests."; }
     } catch (error) {
       state.banner = error.message;
+    } finally {
+      state.busy = false;
     }
     render();
   }
   if (act === "open-request") { state.openRequest = el.dataset.id; render(); }
   if (act === "close-request") { state.openRequest = null; render(); }
   if (act === "cancel-request") {
-    if (!writeActionsEnabled(state.session)) return;
+    if (state.busy || !writeActionsEnabled(state.session)) return;
+    state.busy = true;
+    state.banner = "";
+    render();
     try {
       await apiPost("foremanCancelRequest", { requestId: el.dataset.id }, state.session.token);
       state.openRequest = null;
-      state.toast = `Cancelled ${el.dataset.id}`;
-      await loadRequests();
+      showToast(`Cancelled ${el.dataset.id}`);
+      try { await loadRequests(); } catch (error) { state.requestsError = error.message || "Couldn't load requests."; }
     } catch (error) {
       state.banner = error.message;
+    } finally {
+      state.busy = false;
     }
     render();
   }
@@ -1086,7 +1115,7 @@ async function saveBatchTools() {
     state.busy = false;
     state.sheet = null;
     clearSelect();
-    state.toast = batchToolsMessage(updated, tools.length);
+    showToast(batchToolsMessage(updated, tools.length));
     await refresh();
   } catch (error) {
     state.busy = false;
@@ -1095,7 +1124,7 @@ async function saveBatchTools() {
       state.saveEpoch += 1;
       state.sheet = null;
       clearSelect();
-      state.toast = batchToolsMessage(updated, tools.length);
+      showToast(batchToolsMessage(updated, tools.length));
       await refresh();
       return;
     }
@@ -1124,7 +1153,7 @@ async function returnBatchTools() {
     state.saveEpoch += 1;
     state.busy = false;
     clearSelect();
-    state.toast = batchToolsMessage(updated, tools.length);
+    showToast(batchToolsMessage(updated, tools.length));
     await refresh();
   } catch (error) {
     state.busy = false;
@@ -1132,7 +1161,7 @@ async function returnBatchTools() {
     else {
       state.saveEpoch += 1;
       clearSelect();
-      state.toast = batchToolsMessage(updated, tools.length);
+      showToast(batchToolsMessage(updated, tools.length));
       await refresh();
       return;
     }
@@ -1172,7 +1201,7 @@ async function logBatchItems() {
     state.busy = false;
     state.sheet = null;
     clearSelect();
-    state.toast = batchConsumablesMessage(logged, items.length);
+    showToast(batchConsumablesMessage(logged, items.length));
     await refresh();
   } catch (error) {
     state.busy = false;
@@ -1181,7 +1210,7 @@ async function logBatchItems() {
       state.saveEpoch += 1;
       state.sheet = null;
       clearSelect();
-      state.toast = batchConsumablesMessage(logged, items.length);
+      showToast(batchConsumablesMessage(logged, items.length));
       await refresh();
       return;
     }

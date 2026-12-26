@@ -347,6 +347,12 @@ export function todaySheetDate(date = new Date()) {
   return `${date.getMonth() + 1}/${date.getDate()}/${date.getFullYear()}`;
 }
 
+export function localIsoDate(date = new Date()) {
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${date.getFullYear()}-${month}-${day}`;
+}
+
 export function jobsiteError(name) {
   const trimmed = String(name || "").trim();
   if (!trimmed) return "Choose a jobsite or type a new one.";
