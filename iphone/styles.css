@@ -258,7 +258,7 @@ dialog::backdrop { background: rgba(15, 23, 42, 0.35); }
 .scan-sheet { align-items: stretch; background: rgba(11, 15, 23, 0.72); }
 .scan-panel { max-height: 100dvh; border-radius: 0; min-height: 100dvh; justify-content: flex-start; }
 .scan-viewfinder {
-  position: relative; width: 100%; aspect-ratio: 3 / 4; max-height: 58dvh; overflow: hidden;
+  position: relative; width: 100%; aspect-ratio: 3 / 4; max-height: 36dvh; overflow: hidden;
   background: #0b0f17; border-radius: 16px; border: 1px solid var(--line);
 }
 .scan-viewfinder video { width: 100%; height: 100%; object-fit: cover; display: block; background: #0b0f17; }
@@ -269,3 +269,21 @@ dialog::backdrop { background: rgba(15, 23, 42, 0.35); }
 .scan-hint { text-align: center; }
 .scan-mode { margin: 0; }
 .scan-log-sheet .panel { max-height: 96dvh; }
+.scan-queue {
+  border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; background: var(--raised);
+  max-height: 22dvh; overflow: auto;
+}
+.scan-queue-title { margin: 0 0 6px; color: var(--gold-title); font-size: 12px; font-weight: 800; letter-spacing: 0.6px; text-transform: uppercase; }
+.scan-queue-item {
+  display: flex; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line);
+}
+.scan-batch-item { padding: 8px 0; border-top: 1px solid var(--line); }
+.scan-queue-item:first-of-type, .scan-batch-item:first-of-type { border-top: 0; }
+.scan-batch-head { display: flex; align-items: flex-start; gap: 8px; }
+.scan-queue-item .grow, .scan-batch-item .grow { flex: 1; min-width: 0; }
+.scan-queue-item strong, .scan-batch-item strong { display: block; font-size: 14px; }
+.scan-queue-item small, .scan-batch-item small { display: block; color: var(--muted); font-size: 12px; }
+.scan-batch-item label { display: block; margin: 6px 0 4px; }
+.sheet .panel .scan-batch-item .field { width: 100%; margin: 0; }
+.scan-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.scan-actions .primary { flex: 1; }

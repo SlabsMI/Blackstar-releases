@@ -231,7 +231,88 @@ export function scanLogPayload(item, qty, mode, jobsite, employeeName, userNote,
 }
 
 export function afterScanLogSave(scanNext) {
-  return scanNext ? { kind: "scan", error: "", cameraError: "" } : null;
+  return scanNext ? { kind: "scan", error: "", cameraError: "", batch: emptyScanBatch() } : null;
+}
+
+export function emptyScanBatch() {
+  return { items: [], quantities: {}, mode: "in", jobsite: "", custom: "", note: "" };
+}
+
+export function scanCameraSheet(batch) {
+  return { kind: "scan", error: "", cameraError: "", batch: batch || emptyScanBatch() };
+}
+
+export function scanQueueHasItem(queue, item) {
+  const row = String(item?.sheetRow ?? "");
+  const name = String(item?.name || "").trim().toLowerCase();
+  return (queue || []).some((entry) => String(entry.sheetRow) === row || String(entry.name || "").trim().toLowerCase() === name);
+}
+
+export function addScanQueueItem(queue, item) {
+  const current = queue || [];
+  if (!item) return { queue: current, added: false, duplicate: false };
+  if (scanQueueHasItem(current, item)) return { queue: current, added: false, duplicate: true, item };
+  return { queue: [...current, item], added: true, duplicate: false, item };
+}
+
+export function removeScanQueueItem(queue, sheetRow) {
+  return (queue || []).filter((item) => String(item.sheetRow) !== String(sheetRow));
+}
+
+export function preserveScanBatch(source) {
+  const batch = source?.batch || source || {};
+  const items = batch.items || [];
+  const quantities = { ...(batch.quantities || {}) };
+  items.forEach((item) => {
+    if (quantities[item.sheetRow] == null) quantities[item.sheetRow] = item.qty || "1";
+  });
+  return {
+    items,
+    quantities,
+    mode: batch.mode || "in",
+    jobsite: batch.jobsite || "",
+    custom: batch.custom || "",
+    note: batch.note || "",
+  };
+}
+
+export function scanBatchSheet(batch) {
+  const preserved = preserveScanBatch(batch);
+  return {
+    kind: "scan-batch",
+    ...preserved,
+    error: "",
+    progress: "",
+    focusQty: true,
+  };
+}
+
+export function scanBatchError(fields, session) {
+  const items = fields?.items || [];
+  if (!items.length) return "Scan at least one item.";
+  const quantities = fields?.quantities || {};
+  for (const item of items) {
+    const qty = Number(quantities[item.sheetRow] ?? item.qty);
+    if (!qty || qty <= 0) return "Enter a quantity greater than zero for each item.";
+  }
+  const site = scanLogJobsiteValue(fields);
+  if (scanLogJobsiteRequired(fields?.mode, session)) return jobsiteError(site);
+  if (site) return jobsiteError(site);
+  return null;
+}
+
+export function scanBatchPayloads(fields, employeeName, date, session) {
+  const jobsite = scanLogJobsiteValue(fields);
+  return (fields?.items || []).map((item) => scanLogPayload(
+    item,
+    Number(fields.quantities?.[item.sheetRow] ?? item.qty),
+    fields.mode,
+    jobsite,
+    employeeName,
+    fields.note,
+    date,
+    session,
+  ));
 }
 
 export function pinStepFor(person) {

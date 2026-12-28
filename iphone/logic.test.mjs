@@ -36,6 +36,14 @@ import {
   scanLogJobsiteRequired,
   scanLogJobsiteValue,
   afterScanLogSave,
+  emptyScanBatch,
+  scanCameraSheet,
+  addScanQueueItem,
+  removeScanQueueItem,
+  preserveScanBatch,
+  scanBatchSheet,
+  scanBatchError,
+  scanBatchPayloads,
   CONSUMABLE_QR_NOT_FOUND,
   pinStepFor,
   pinAction,
@@ -374,5 +382,83 @@ assert.equal(managerReturnSite.jobsite, "Quincy St");
 assert.equal(afterScanLogSave(true).kind, "scan");
 assert.equal(afterScanLogSave(true).error, "");
 assert.equal(afterScanLogSave(false), null);
+
+const tapcons = { sheetRow: 9, name: "Tapcons", unit: "box", onHand: "2 boxes", category: "Fasteners" };
+let queue = [];
+const firstAdd = addScanQueueItem(queue, screws);
+assert.equal(firstAdd.added, true);
+assert.equal(firstAdd.duplicate, false);
+assert.equal(firstAdd.queue.length, 1);
+queue = firstAdd.queue;
+const secondAdd = addScanQueueItem(queue, tapcons);
+assert.equal(secondAdd.added, true);
+assert.equal(secondAdd.queue.length, 2);
+queue = secondAdd.queue;
+const duplicateAdd = addScanQueueItem(queue, { ...screws, name: '1 1/4" Construction Screws' });
+assert.equal(duplicateAdd.added, false);
+assert.equal(duplicateAdd.duplicate, true);
+assert.equal(duplicateAdd.queue.length, 2);
+const caseDuplicate = addScanQueueItem(queue, { sheetRow: 99, name: "tapcons", unit: "box" });
+assert.equal(caseDuplicate.duplicate, true);
+queue = removeScanQueueItem(queue, 8);
+assert.equal(queue.length, 1);
+assert.equal(queue[0].name, "Tapcons");
+queue = addScanQueueItem(queue, screws).queue;
+assert.equal(queue.length, 2);
+
+const cameraSheet = scanCameraSheet({ items: queue, quantities: { 8: "3", 9: "2" }, mode: "out", jobsite: "Quincy St", custom: "", note: "Frames" });
+assert.equal(cameraSheet.kind, "scan");
+assert.equal(cameraSheet.batch.items.length, 2);
+const preserved = preserveScanBatch(cameraSheet);
+assert.equal(preserved.mode, "out");
+assert.equal(preserved.jobsite, "Quincy St");
+assert.equal(preserved.note, "Frames");
+assert.equal(preserved.quantities[8], "3");
+assert.equal(preserved.quantities[9], "2");
+const review = scanBatchSheet(preserved);
+assert.equal(review.kind, "scan-batch");
+assert.equal(review.items.length, 2);
+assert.equal(review.mode, "out");
+assert.equal(review.focusQty, true);
+const scanMore = preserveScanBatch({ ...review, quantities: { 8: "4", 9: "1" }, mode: "in", jobsite: "", custom: "", note: "Restock" });
+assert.equal(scanMore.items.length, 2);
+assert.equal(scanMore.quantities[8], "4");
+assert.equal(scanMore.mode, "in");
+assert.equal(scanMore.note, "Restock");
+assert.equal(scanCameraSheet(scanMore).batch.items[0].name, "Tapcons");
+
+assert.equal(canScanConsumableQr({ role: "employee", isForeman: false, token: "emp-session" }), false);
+assert.equal(scanBatchError({ items: [], quantities: {}, mode: "in" }, foremanSession), "Scan at least one item.");
+assert.equal(scanBatchError({ items: queue, quantities: { 8: "0", 9: "1" }, mode: "in" }, foremanSession), "Enter a quantity greater than zero for each item.");
+assert.equal(scanBatchError({ items: queue, quantities: { 8: "2", 9: "1" }, mode: "in", jobsite: "", custom: "" }, foremanSession), null);
+assert.equal(scanBatchError({ items: queue, quantities: { 8: "2", 9: "1" }, mode: "out", jobsite: "", custom: "" }, foremanSession), "Choose a jobsite or type a new one.");
+assert.equal(scanBatchError({ items: queue, quantities: { 8: "2", 9: "1" }, mode: "out", jobsite: "Quincy St" }, foremanSession), null);
+assert.equal(scanBatchError({ items: queue, quantities: { 8: "2", 9: "1" }, mode: "return", jobsite: "", custom: "" }, managerSession), null);
+assert.equal(scanLogMode("return", foremanSession), "in");
+assert.equal(scanLogAllowsReturn(foremanSession), false);
+assert.equal(scanLogAllowsReturn(managerSession), true);
+
+const foremanBatchIn = scanBatchPayloads({ items: queue, quantities: { 8: "2", 9: "1" }, mode: "in", jobsite: "Quincy St", custom: "", note: "Restock" }, "Andy Kreps", "12/28/2026", foremanSession);
+assert.equal(foremanBatchIn.length, 2);
+assert.equal(foremanBatchIn[0].direction, "Received");
+assert.equal(foremanBatchIn[0].item, "Tapcons");
+assert.equal(foremanBatchIn[1].direction, "Received");
+assert.equal(foremanBatchIn[1].jobsite, "Quincy St");
+assert.equal(foremanBatchIn[1].notes, "Unit: boxes · Restock");
+const foremanBatchOut = scanBatchPayloads({ items: queue, quantities: { 8: "2", 9: "1" }, mode: "out", jobsite: "", custom: "House Framing", note: "Frames" }, "Andy Kreps", "12/28/2026", foremanSession);
+assert.equal(foremanBatchOut[0].direction, "Out");
+assert.equal(foremanBatchOut[0].jobsite, "House Framing");
+assert.equal(foremanBatchOut[1].notes, "Unit: boxes · Frames");
+const managerBatchReturn = scanBatchPayloads({ items: queue, quantities: { 8: "2", 9: "1" }, mode: "return", jobsite: "", custom: "", note: "Leftover" }, "Morgan Hale", "12/28/2026", managerSession);
+assert.equal(managerBatchReturn[0].direction, "Returned");
+assert.equal(managerBatchReturn[1].direction, "Returned");
+assert.equal(managerBatchReturn[0].jobsite, "");
+assert.equal(managerBatchReturn[0].notes, "Unit: boxes · Leftover");
+assert.equal(envelope("employeeLogConsumable", managerBatchReturn[0], "manager-session").action, "employeeLogConsumable");
+const managerBatchOut = scanBatchPayloads({ items: queue, quantities: { 8: "2", 9: "1" }, mode: "out", jobsite: "Quincy St", note: "" }, "Morgan Hale", "12/28/2026", managerSession);
+assert.equal(managerBatchOut[0].direction, "Out");
+assert.equal(managerBatchOut[0].jobsite, "Quincy St");
+assert.equal(emptyScanBatch().items.length, 0);
+assert.equal(emptyScanBatch().mode, "in");
 
 console.log("web logic tests passed");
