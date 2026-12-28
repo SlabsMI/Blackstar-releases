@@ -31,6 +31,10 @@ import {
   scanLogError,
   scanLogPayload,
   scanLogMode,
+  scanLogDirection,
+  scanLogAllowsReturn,
+  scanLogJobsiteRequired,
+  scanLogJobsiteValue,
   afterScanLogSave,
   CONSUMABLE_QR_NOT_FOUND,
   pinStepFor,
@@ -308,26 +312,65 @@ const scanSheet = scanLogSheet(screws);
 assert.equal(scanSheet.kind, "scan-log");
 assert.equal(scanSheet.mode, "in");
 assert.equal(scanSheet.item.name, '1 1/4" Construction Screws');
-assert.equal(scanSheet.qty, "");
+assert.equal(scanSheet.qty, "1");
 assert.equal(scanSheet.focusQty, true);
-assert.equal(scanLogMode("out"), "out");
-assert.equal(scanLogMode("in"), "in");
-assert.equal(scanLogMode(""), "in");
-assert.equal(scanLogError({ qty: "", mode: "in" }), "Enter a quantity greater than zero.");
-assert.equal(scanLogError({ qty: "2", mode: "in" }), null);
-assert.equal(scanLogError({ qty: "1", mode: "out", jobsite: "" }), "Choose a jobsite or type a new one.");
-assert.equal(scanLogError({ qty: "1", mode: "out", jobsite: "Quincy St" }), null);
-const checkIn = scanLogPayload(screws, 3, "in", "Quincy St", "Morgan Hale", "", "12/28/2026");
-assert.equal(checkIn.direction, "Received");
-assert.equal(checkIn.item, '1 1/4" Construction Screws');
-assert.equal(checkIn.qty, "3");
-assert.equal(checkIn.jobsite, "");
-assert.equal(checkIn.employee, "Morgan Hale");
-assert.equal(envelope("employeeLogConsumable", checkIn, "manager-session").action, "employeeLogConsumable");
-const checkOut = scanLogPayload(screws, 1, "out", "Quincy St", "Andy Kreps", "Frames", "12/28/2026");
-assert.equal(checkOut.direction, "Out");
-assert.equal(checkOut.jobsite, "Quincy St");
-assert.equal(checkOut.notes.includes("Frames"), true);
+const foremanSession = { role: "foreman", isForeman: true, token: "foreman-session" };
+const managerSession = { role: "manager", isManager: true, token: "manager-session" };
+assert.equal(scanLogAllowsReturn(foremanSession), false);
+assert.equal(scanLogAllowsReturn(managerSession), true);
+assert.equal(scanLogMode("out", foremanSession), "out");
+assert.equal(scanLogMode("in", foremanSession), "in");
+assert.equal(scanLogMode("return", foremanSession), "in");
+assert.equal(scanLogMode("return", managerSession), "return");
+assert.equal(scanLogMode("", foremanSession), "in");
+assert.equal(scanLogDirection("in", foremanSession), "Received");
+assert.equal(scanLogDirection("out", foremanSession), "Out");
+assert.equal(scanLogDirection("return", managerSession), "Returned");
+assert.equal(scanLogDirection("return", foremanSession), "Received");
+assert.equal(scanLogJobsiteRequired("out", foremanSession), true);
+assert.equal(scanLogJobsiteRequired("in", foremanSession), false);
+assert.equal(scanLogJobsiteRequired("return", managerSession), false);
+assert.equal(scanLogJobsiteValue({ jobsite: "Quincy St", custom: "" }), "Quincy St");
+assert.equal(scanLogJobsiteValue({ jobsite: "Quincy St", custom: "House Framing" }), "House Framing");
+assert.equal(scanLogError({ qty: "", mode: "in" }, foremanSession), "Enter a quantity greater than zero.");
+assert.equal(scanLogError({ qty: "0", mode: "out", jobsite: "Quincy St" }, foremanSession), "Enter a quantity greater than zero.");
+assert.equal(scanLogError({ qty: "2", mode: "in" }, foremanSession), null);
+assert.equal(scanLogError({ qty: "2", mode: "in", jobsite: "", custom: "" }, managerSession), null);
+assert.equal(scanLogError({ qty: "1", mode: "return", jobsite: "", custom: "" }, managerSession), null);
+assert.equal(scanLogError({ qty: "1", mode: "out", jobsite: "" }, foremanSession), "Choose a jobsite or type a new one.");
+assert.equal(scanLogError({ qty: "1", mode: "out", jobsite: "Quincy St" }, foremanSession), null);
+assert.equal(scanLogError({ qty: "1", mode: "in", custom: "Warehouse" }, foremanSession), "That name can't be used as a jobsite. Pick one from the list or type a new name.");
+assert.equal(scanLogError({ qty: "1", mode: "return", jobsite: "Quincy St" }, managerSession), null);
+const foremanCheckIn = scanLogPayload(screws, 3, "in", "Quincy St", "Andy Kreps", "Restock", "12/28/2026", foremanSession);
+assert.equal(foremanCheckIn.direction, "Received");
+assert.equal(foremanCheckIn.jobsite, "Quincy St");
+assert.equal(foremanCheckIn.notes, "Unit: boxes · Restock");
+assert.equal(foremanCheckIn.employee, "Andy Kreps");
+const foremanCheckInBlank = scanLogPayload(screws, 2, "in", "", "Andy Kreps", "", "12/28/2026", foremanSession);
+assert.equal(foremanCheckInBlank.direction, "Received");
+assert.equal(foremanCheckInBlank.jobsite, "");
+assert.equal(foremanCheckInBlank.notes, "Unit: boxes");
+const foremanCheckOut = scanLogPayload(screws, 1, "out", "Quincy St", "Andy Kreps", "Frames", "12/28/2026", foremanSession);
+assert.equal(foremanCheckOut.direction, "Out");
+assert.equal(foremanCheckOut.jobsite, "Quincy St");
+assert.equal(foremanCheckOut.notes, "Unit: boxes · Frames");
+assert.equal(envelope("employeeLogConsumable", foremanCheckOut, "foreman-session").action, "employeeLogConsumable");
+const managerCheckIn = scanLogPayload(screws, 4, "in", "House Framing", "Morgan Hale", "Shelf A", "12/28/2026", managerSession);
+assert.equal(managerCheckIn.direction, "Received");
+assert.equal(managerCheckIn.jobsite, "House Framing");
+assert.equal(managerCheckIn.notes, "Unit: boxes · Shelf A");
+const managerCheckOut = scanLogPayload(screws, 1, "out", "Quincy St", "Morgan Hale", "Frames", "12/28/2026", managerSession);
+assert.equal(managerCheckOut.direction, "Out");
+assert.equal(managerCheckOut.jobsite, "Quincy St");
+assert.equal(managerCheckOut.notes.includes("Frames"), true);
+const managerReturn = scanLogPayload(screws, 2, "return", "", "Morgan Hale", "Returned extras", "12/28/2026", managerSession);
+assert.equal(managerReturn.direction, "Returned");
+assert.equal(managerReturn.jobsite, "");
+assert.equal(managerReturn.notes, "Unit: boxes · Returned extras");
+assert.equal(envelope("employeeLogConsumable", managerReturn, "manager-session").payload.direction, "Returned");
+const managerReturnSite = scanLogPayload(screws, 1, "return", "Quincy St", "Morgan Hale", "Leftover", "12/28/2026", managerSession);
+assert.equal(managerReturnSite.direction, "Returned");
+assert.equal(managerReturnSite.jobsite, "Quincy St");
 assert.equal(afterScanLogSave(true).kind, "scan");
 assert.equal(afterScanLogSave(true).error, "");
 assert.equal(afterScanLogSave(false), null);

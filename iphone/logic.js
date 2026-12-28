@@ -164,8 +164,32 @@ export function matchConsumableQr(items, raw) {
   return { ok: true, item, name: item.name };
 }
 
-export function scanLogMode(mode) {
-  return mode === "out" ? "out" : "in";
+export function scanLogAllowsReturn(session) {
+  if (!session?.token) return false;
+  const manager = session.isManager === true || session.role === "manager";
+  const active = session.active !== false && session.active !== "No";
+  return manager && active;
+}
+
+export function scanLogMode(mode, session) {
+  if (mode === "out") return "out";
+  if (mode === "return" && (!session || scanLogAllowsReturn(session))) return "return";
+  return "in";
+}
+
+export function scanLogDirection(mode, session) {
+  const normalized = scanLogMode(mode, session);
+  if (normalized === "out") return "Out";
+  if (normalized === "return") return "Returned";
+  return "Received";
+}
+
+export function scanLogJobsiteRequired(mode, session) {
+  return scanLogMode(mode, session) === "out";
+}
+
+export function scanLogJobsiteValue(fields) {
+  return String((fields?.custom || "").trim() || fields?.jobsite || "").trim();
 }
 
 export function scanLogSheet(item) {
@@ -173,7 +197,7 @@ export function scanLogSheet(item) {
     kind: "scan-log",
     item,
     mode: "in",
-    qty: "",
+    qty: "1",
     jobsite: "",
     custom: "",
     note: "",
@@ -182,23 +206,24 @@ export function scanLogSheet(item) {
   };
 }
 
-export function scanLogError(fields) {
+export function scanLogError(fields, session) {
   const qty = Number(fields?.qty);
-  if (!Number.isFinite(qty) || qty <= 0) return "Enter a quantity greater than zero.";
-  if (scanLogMode(fields?.mode) === "out") return jobsiteError((fields?.custom || "").trim() || fields?.jobsite || "");
+  if (!qty || qty <= 0) return "Enter a quantity greater than zero.";
+  const site = scanLogJobsiteValue(fields);
+  if (scanLogJobsiteRequired(fields?.mode, session)) return jobsiteError(site);
+  if (site) return jobsiteError(site);
   return null;
 }
 
-export function scanLogPayload(item, qty, mode, jobsite, employeeName, userNote, date) {
+export function scanLogPayload(item, qty, mode, jobsite, employeeName, userNote, date, session) {
   const unit = assignedUnit(item.unit) || item.unit;
-  const outbound = scanLogMode(mode) === "out";
-  const base = outbound ? `Unit: ${unit}` : `Warehouse check-in${SEP}Unit: ${unit}`;
+  const base = `Unit: ${unit}`;
   const extra = String(userNote || "").trim();
   return {
     item: item.name.trim(),
-    direction: outbound ? "Out" : "Received",
+    direction: scanLogDirection(mode, session),
     qty: formatQuantity(qty),
-    jobsite: outbound ? String(jobsite || "").trim() : "",
+    jobsite: String(jobsite || "").trim(),
     employee: String(employeeName || "").trim(),
     notes: extra ? `${base}${SEP}${extra}` : base,
     date,

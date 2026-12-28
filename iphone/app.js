@@ -6,10 +6,10 @@ import {
   writeActionsEnabled, canEditConsumableLog, canScanConsumableQr, pinStepFor, pinAction, sessionRole,
   batchCheckoutEligible, batchMineEligible, batchToolsMessage, batchConsumablesMessage, batchQuantitiesReady,
   holdMovedTooFar, HOLD_MS, normalizeTheme, editLogPayload, editLogError, logDateInput,
-  matchConsumableQr, scanLogSheet, scanLogError, scanLogPayload, scanLogMode, afterScanLogSave,
-} from "./logic.js?v=1.0.30";
+  matchConsumableQr, scanLogSheet, scanLogError, scanLogPayload, scanLogMode, scanLogAllowsReturn, scanLogJobsiteRequired, scanLogJobsiteValue, afterScanLogSave,
+} from "./logic.js?v=1.0.31";
 
-const VERSION = "1.0.30";
+const VERSION = "1.0.31";
 const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "C", "0", "⌫"];
 const state = {
   screen: "signin",
@@ -657,20 +657,24 @@ function sheetHtml() {
   if (sheet.kind === "scan-log") {
     if (!canScanConsumableQr(state.session)) return "";
     const item = sheet.item || {};
-    const outbound = scanLogMode(sheet.mode) === "out";
+    const mode = scanLogMode(sheet.mode, state.session);
     const jobs = state.snapshot?.jobsites || [];
     const stock = stockLabel(item.onHand, item.unit);
-    return `<div class="sheet"><form class="panel" data-form="scan-log">
+    const optionalSite = !scanLogJobsiteRequired(mode, state.session);
+    const jobOptions = `${optionalSite ? `<option value="" ${!sheet.jobsite ? "selected" : ""}>None</option>` : ""}${jobs.map((name) => `<option ${sheet.jobsite === name ? "selected" : ""}>${esc(name)}</option>`).join("")}`;
+    return `<div class="sheet scan-log-sheet"><form class="panel" data-form="scan-log">
       <h2>${esc(item.name || "Consumable")}</h2>
       ${stock ? `<div class="stock-fig"><span class="in-stock">In Stock</span><strong class="stock-count">${esc(stock)}</strong></div>` : ""}
       <p class="muted">Unit: ${esc(assignedUnit(item.unit) || item.unit || "")}</p>
       <div class="seg scan-mode">
-        <button type="button" data-scanmode="in" class="${outbound ? "" : "on"}">Check In</button>
-        <button type="button" data-scanmode="out" class="${outbound ? "on" : ""}">Check Out</button>
+        <button type="button" data-scanmode="in" class="${mode === "in" ? "on" : ""}">Check In</button>
+        <button type="button" data-scanmode="out" class="${mode === "out" ? "on" : ""}">Check Out</button>
+        ${scanLogAllowsReturn(state.session) ? `<button type="button" data-scanmode="return" class="${mode === "return" ? "on" : ""}">Return</button>` : ""}
       </div>
       <label>Qty</label>
-      <input name="qty" class="field" inputmode="decimal" value="${esc(sheet.qty || "")}" autocomplete="off">
-      ${outbound ? `<label>Jobsite</label><select name="jobsite" class="field">${jobs.map((name) => `<option ${sheet.jobsite === name ? "selected" : ""}>${esc(name)}</option>`).join("")}</select><input name="custom" class="field" placeholder="Or type a new jobsite" value="${esc(sheet.custom || "")}">` : ""}
+      <input name="qty" class="field" value="${esc(sheet.qty || "1")}">
+      <select name="jobsite" class="field">${jobOptions}</select>
+      <input name="custom" class="field" placeholder="Or type a new jobsite" value="${esc(sheet.custom || "")}">
       <input name="note" class="field" placeholder="Note (optional)" value="${esc(sheet.note || "")}">
       ${sheet.error ? `<p class="danger">${esc(sheet.error)}</p>` : ""}
       <button class="primary" type="submit" name="scan-save" value="save" ${state.busy ? "disabled" : ""}>${state.busy ? "Saving…" : "Save"}</button>
@@ -988,7 +992,7 @@ document.addEventListener("click", async (event) => {
   }
   if (event.target.dataset.scanmode && state.sheet?.kind === "scan-log") {
     captureOpenForm();
-    state.sheet.mode = event.target.dataset.scanmode === "out" ? "out" : "in";
+    state.sheet.mode = scanLogMode(event.target.dataset.scanmode, state.session);
     state.sheet.focusQty = true;
     render();
     return;
@@ -1563,15 +1567,14 @@ async function saveScanLog(scanNext) {
     jobsite: state.sheet.jobsite,
     custom: state.sheet.custom,
   };
-  const error = scanLogError(fields);
+  const error = scanLogError(fields, state.session);
   if (error) {
     state.sheet.error = error;
     render();
     return;
   }
-  const outbound = scanLogMode(state.sheet.mode) === "out";
-  const jobsite = outbound ? ((state.sheet.custom || "").trim() || state.sheet.jobsite || "") : "";
-  const payload = scanLogPayload(state.sheet.item, Number(state.sheet.qty), state.sheet.mode, jobsite, state.session.name, state.sheet.note, todaySheetDate());
+  const jobsite = scanLogJobsiteValue(state.sheet);
+  const payload = scanLogPayload(state.sheet.item, Number(state.sheet.qty), state.sheet.mode, jobsite, state.session.name, state.sheet.note, todaySheetDate(), state.session);
   state.busy = true;
   state.sheet.error = "";
   render();
