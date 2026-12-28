@@ -3,12 +3,14 @@ import {
   visibleTools, statusLabel, isMine, isBroken, isWarehouse, showCheckedOut, displayJobsite, stockLabel, assignedUnit, jobsiteError,
   checkoutPayload, returnPayload, logPayload, envelope, todaySheetDate, localIsoDate, requestFormError,
   isUpcoming, formatQuantity, parseCerts, certsUnavailable, parseLeaderboard, rankCertLeaderboard, crewHistoryStep, shouldApplyRefresh,
-  writeActionsEnabled, canEditConsumableLog, pinStepFor, pinAction, sessionRole,
+  writeActionsEnabled, canEditConsumableLog, canScanConsumableQr, pinStepFor, pinAction, sessionRole,
   batchCheckoutEligible, batchMineEligible, batchToolsMessage, batchConsumablesMessage, batchQuantitiesReady,
   holdMovedTooFar, HOLD_MS, normalizeTheme, editLogPayload, editLogError, logDateInput,
-} from "./logic.js?v=1.0.29";
+  matchConsumableQr, scanLogMode, scanLogAllowsReturn, scanLogJobsiteRequired, scanLogJobsiteValue,
+  scanCameraSheet, addScanQueueItem, removeScanQueueItem, preserveScanBatch, scanBatchSheet, scanBatchError, scanBatchPayloads,
+} from "./logic.js?v=1.0.32";
 
-const VERSION = "1.0.29";
+const VERSION = "1.0.32";
 const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "C", "0", "⌫"];
 const state = {
   screen: "signin",
@@ -316,12 +318,14 @@ function consumableCards() {
     <button type="button" data-consumableview="inventory" class="${logView ? "" : "on"}">Inventory</button>
     <button type="button" data-consumableview="log" class="${logView ? "on" : ""}">Log</button>
   </div>`;
-  if (logView) return toggle + consumableLogCards();
+  const scan = canScanConsumableQr(state.session);
+  const scanBtn = scan ? `<button class="primary scan-btn" data-act="scan-qr" ${state.busy ? "disabled" : ""}>Scan QR</button>` : "";
+  if (logView) return toggle + scanBtn + consumableLogCards();
   const q = state.query.toLowerCase();
   const items = (state.snapshot?.consumables || []).filter((item) => !q || `${item.name} ${item.category}`.toLowerCase().includes(q));
   const write = writeActionsEnabled(state.session);
   const selecting = state.selectMode === "consumables";
-  let html = `${toggle}<input class="search" data-query="consumables" placeholder="Search item or category" value="${esc(state.query)}">`;
+  let html = `${toggle}${scanBtn}<input class="search" data-query="consumables" placeholder="Search item or category" value="${esc(state.query)}">`;
   if (selecting) {
     html += `<div class="select-bar"><strong>${state.selectedItems.length} selected</strong><span><button class="textbtn" data-act="select-all-items">Select All</button><button class="textbtn" data-act="clear-select">Clear</button></span></div>`;
   }
@@ -637,6 +641,66 @@ function sheetHtml() {
       <button class="textbtn" type="button" data-act="close-sheet">Close</button>
     </form></div>`;
   }
+  if (sheet.kind === "scan") {
+    if (!canScanConsumableQr(state.session)) return "";
+    const queued = sheet.batch?.items || [];
+    return `<div class="sheet scan-sheet"><div class="panel scan-panel">
+      <h2>Scan QR</h2>
+      <div class="scan-viewfinder">
+        <video id="scan-video" playsinline webkit-playsinline muted autoplay></video>
+        <div class="scan-frame" aria-hidden="true"></div>
+      </div>
+      <p class="help scan-hint">Point camera at a shelf QR sticker</p>
+      <p class="danger" id="scan-camera-error" ${sheet.cameraError ? "" : "hidden"}>${esc(sheet.cameraError || "")}</p>
+      ${sheet.error ? `<p class="danger" id="scan-error">${esc(sheet.error)}</p>` : `<p class="danger" id="scan-error" hidden></p>`}
+      <div class="scan-queue">
+        <p class="scan-queue-title">Scanned Queue · ${queued.length}</p>
+        ${queued.length ? queued.map((item) => `<article class="scan-queue-item"><div class="grow"><strong>${esc(item.name)}</strong><small>${esc(assignedUnit(item.unit) || item.unit || "")}</small></div><button class="textbtn" type="button" data-act="remove-scan-item" data-row="${item.sheetRow}" aria-label="Remove ${esc(item.name)}">×</button></article>`).join("") : `<p class="muted">Scan shelf stickers to add items.</p>`}
+      </div>
+      <div class="scan-actions">
+        <button class="textbtn" type="button" data-act="close-sheet">Cancel</button>
+        <button class="primary" type="button" data-act="review-batch" ${queued.length ? "" : "disabled"}>Review Batch (${queued.length})</button>
+      </div>
+    </div></div>`;
+  }
+  if (sheet.kind === "scan-batch") {
+    if (!canScanConsumableQr(state.session)) return "";
+    const mode = scanLogMode(sheet.mode, state.session);
+    const jobs = state.snapshot?.jobsites || [];
+    const optionalSite = !scanLogJobsiteRequired(mode, state.session);
+    const jobOptions = `${optionalSite ? `<option value="" ${!sheet.jobsite ? "selected" : ""}>None</option>` : ""}${jobs.map((name) => `<option ${sheet.jobsite === name ? "selected" : ""}>${esc(name)}</option>`).join("")}`;
+    const items = sheet.items || [];
+    const rows = items.map((item) => {
+      const unit = assignedUnit(item.unit) || item.unit;
+      const qty = sheet.quantities?.[item.sheetRow] ?? "1";
+      const stock = stockLabel(item.onHand, item.unit);
+      return `<article class="scan-batch-item">
+        <div class="scan-batch-head">
+          <div class="grow"><strong>${esc(item.name)}</strong><small>${stock ? `In Stock ${esc(stock)}` : ""}${unit ? `${stock ? " · " : ""}Unit: ${esc(unit)}` : ""}</small></div>
+          <button class="textbtn" type="button" data-act="remove-scan-item" data-row="${item.sheetRow}" aria-label="Remove ${esc(item.name)}">×</button>
+        </div>
+        <label>Qty</label>
+        <input class="field" data-batch-qty="${item.sheetRow}" value="${esc(qty)}">
+      </article>`;
+    }).join("");
+    return `<div class="sheet scan-log-sheet"><form class="panel" data-form="scan-batch">
+      <h2>Review Batch (${items.length})</h2>
+      <div class="seg scan-mode">
+        <button type="button" data-scanmode="in" class="${mode === "in" ? "on" : ""}">Check In</button>
+        <button type="button" data-scanmode="out" class="${mode === "out" ? "on" : ""}">Check Out</button>
+        ${scanLogAllowsReturn(state.session) ? `<button type="button" data-scanmode="return" class="${mode === "return" ? "on" : ""}">Return</button>` : ""}
+      </div>
+      <select name="jobsite" class="field">${jobOptions}</select>
+      <input name="custom" class="field" placeholder="Or type a new jobsite" value="${esc(sheet.custom || "")}">
+      <input name="note" class="field" placeholder="Note (optional)" value="${esc(sheet.note || "")}">
+      ${rows || `<p class="muted">No items in this batch.</p>`}
+      ${sheet.progress ? `<p class="muted">${esc(sheet.progress)}</p>` : ""}
+      ${sheet.error ? `<p class="danger">${esc(sheet.error)}</p>` : ""}
+      <button class="compact" type="button" data-act="scan-more" ${state.busy ? "disabled" : ""}>+ Scan More</button>
+      <button class="primary" type="submit" ${state.busy || !items.length ? "disabled" : ""}>${state.busy ? (sheet.progress || "Saving…") : `Submit All (${items.length} items)`}</button>
+      <button class="textbtn" type="button" data-act="close-sheet">Close</button>
+    </form></div>`;
+  }
   if (sheet.kind === "edit-log") {
     if (!canEditConsumableLog(state.session)) return "";
     const items = state.snapshot?.consumables || [];
@@ -699,7 +763,7 @@ function settingsHtml() {
 }
 
 function captureOpenForm() {
-  const form = document.querySelector("form[data-form='checkout'], form[data-form='use'], form[data-form='batch-tools'], form[data-form='batch-log'], form[data-form='edit-log']");
+  const form = document.querySelector("form[data-form='checkout'], form[data-form='use'], form[data-form='batch-tools'], form[data-form='batch-log'], form[data-form='edit-log'], form[data-form='scan-log'], form[data-form='scan-batch']");
   if (!form || !state.sheet) return;
   if (form.jobsite) state.sheet.jobsite = form.jobsite.value;
   if (form.custom) state.sheet.custom = form.custom.value;
@@ -720,12 +784,19 @@ function render() {
   const root = document.querySelector("#app");
   const main = state.screen === "pin" ? renderPin() : state.screen === "app" && state.session ? renderApp() : renderSignIn();
   root.innerHTML = main + sheetHtml() + settingsHtml() + (state.toast ? `<p class="toast">${esc(state.toast)}</p>` : "");
+  if (state.sheet?.kind === "scan") attachScanner();
+  else stopScanner();
+  if ((state.sheet?.kind === "scan-log" || state.sheet?.kind === "scan-batch") && state.sheet.focusQty) {
+    state.sheet.focusQty = false;
+    queueMicrotask(focusScanQty);
+  }
 }
 
 let toastTimer = null;
 function showToast(text) {
   state.toast = text;
   clearTimeout(toastTimer);
+  render();
   toastTimer = setTimeout(() => {
     state.toast = "";
     render();
@@ -933,6 +1004,55 @@ document.addEventListener("click", async (event) => {
   if (act === "crew-back") { enterCrewList(); render(); }
   if (event.target.dataset.tab) { state.tab = event.target.dataset.tab; state.query = ""; clearSelect(); render(); }
   if (event.target.dataset.consumableview) { state.consumableView = event.target.dataset.consumableview; state.query = ""; clearSelect(); render(); }
+  if (act === "scan-qr") {
+    if (state.busy || !canScanConsumableQr(state.session)) return;
+    lastScanValue = "";
+    lastScanAt = 0;
+    state.sheet = scanCameraSheet();
+    render();
+    return;
+  }
+  if (act === "review-batch") {
+    if (state.busy || !canScanConsumableQr(state.session) || state.sheet?.kind !== "scan") return;
+    const batch = preserveScanBatch(state.sheet);
+    if (!batch.items.length) return;
+    stopScanner();
+    state.sheet = scanBatchSheet(batch);
+    render();
+    return;
+  }
+  if (act === "scan-more") {
+    if (state.busy || !canScanConsumableQr(state.session) || state.sheet?.kind !== "scan-batch") return;
+    captureOpenForm();
+    lastScanValue = "";
+    lastScanAt = 0;
+    state.sheet = scanCameraSheet(preserveScanBatch(state.sheet));
+    render();
+    return;
+  }
+  if (act === "remove-scan-item") {
+    if (state.busy || !state.sheet) return;
+    if (state.sheet.kind === "scan") {
+      state.sheet.batch.items = removeScanQueueItem(state.sheet.batch?.items, el.dataset.row);
+      if (state.sheet.batch.quantities) delete state.sheet.batch.quantities[el.dataset.row];
+      render();
+      return;
+    }
+    if (state.sheet.kind === "scan-batch") {
+      captureOpenForm();
+      state.sheet.items = removeScanQueueItem(state.sheet.items, el.dataset.row);
+      if (state.sheet.quantities) delete state.sheet.quantities[el.dataset.row];
+      render();
+      return;
+    }
+  }
+  if (event.target.dataset.scanmode && (state.sheet?.kind === "scan-batch" || state.sheet?.kind === "scan-log")) {
+    captureOpenForm();
+    state.sheet.mode = scanLogMode(event.target.dataset.scanmode, state.session);
+    state.sheet.focusQty = true;
+    render();
+    return;
+  }
   if (act === "edit-log") {
     if (state.busy || !canEditConsumableLog(state.session)) return;
     const entry = (state.snapshot?.consumablesLog || []).find((row) => String(row.sheetRow) === el.dataset.row);
@@ -1090,13 +1210,14 @@ document.addEventListener("input", (event) => {
 
 document.addEventListener("submit", (event) => {
   const form = event.target;
-  if (form.dataset.form === "checkout" || form.dataset.form === "use" || form.dataset.form === "batch-tools" || form.dataset.form === "batch-log" || form.dataset.form === "edit-log") {
+  if (form.dataset.form === "checkout" || form.dataset.form === "use" || form.dataset.form === "batch-tools" || form.dataset.form === "batch-log" || form.dataset.form === "edit-log" || form.dataset.form === "scan-log" || form.dataset.form === "scan-batch") {
     event.preventDefault();
     if (state.busy) return;
     if (form.dataset.form === "checkout") checkout(form);
     else if (form.dataset.form === "use") useItem(form);
     else if (form.dataset.form === "batch-tools") saveBatchTools();
     else if (form.dataset.form === "edit-log") saveLogEdit();
+    else if (form.dataset.form === "scan-batch") submitScanBatch();
     else logBatchItems();
   }
 });
@@ -1331,6 +1452,222 @@ async function saveLogEdit() {
   } catch (error) {
     state.busy = false;
     if (state.sheet) state.sheet.error = error.message || "Not saved — Retry";
+    render();
+  }
+}
+
+let scannerStream = null;
+let scannerLoop = 0;
+let scannerSeq = 0;
+let scannerDetector = null;
+let scannerCanvas = null;
+let scannerStarting = false;
+let lastScanValue = "";
+let lastScanAt = 0;
+
+function cameraErrorMessage(error) {
+  const name = error?.name || "";
+  if (!navigator.mediaDevices?.getUserMedia) return "Camera is not available in this browser.";
+  if (name === "NotAllowedError" || name === "PermissionDeniedError") {
+    return "Camera permission was denied. Allow camera access to scan QR codes.";
+  }
+  if (name === "NotFoundError" || name === "DevicesNotFoundError") return "No camera was found on this device.";
+  if (name === "NotReadableError" || name === "TrackStartError") return "The camera is already in use or unavailable.";
+  return "Camera is unavailable. Allow camera access and try again.";
+}
+
+function stopScanner() {
+  scannerSeq += 1;
+  scannerStarting = false;
+  if (scannerLoop) cancelAnimationFrame(scannerLoop);
+  scannerLoop = 0;
+  if (scannerStream) {
+    scannerStream.getTracks().forEach((track) => track.stop());
+    scannerStream = null;
+  }
+  const video = document.querySelector("#scan-video");
+  if (video) video.srcObject = null;
+}
+
+function focusScanQty() {
+  const input = document.querySelector("form[data-form='scan-batch'] input[data-batch-qty], form[data-form='scan-log'] input[name='qty']");
+  if (!input) return;
+  input.focus();
+  if (typeof input.select === "function") input.select();
+}
+
+function showScanError(message) {
+  if (state.sheet?.kind === "scan") state.sheet.error = message || "";
+  const el = document.querySelector("#scan-error");
+  if (!el) return;
+  el.hidden = !message;
+  el.textContent = message || "";
+}
+
+async function detectQr(video) {
+  if (typeof BarcodeDetector === "function") {
+    try {
+      if (!scannerDetector) scannerDetector = new BarcodeDetector({ formats: ["qr_code"] });
+      const codes = await scannerDetector.detect(video);
+      const value = codes?.[0]?.rawValue;
+      if (value) return value;
+    } catch {
+      scannerDetector = null;
+    }
+  }
+  const decode = window.jsQR;
+  if (typeof decode !== "function") return "";
+  const width = video.videoWidth;
+  const height = video.videoHeight;
+  if (!width || !height) return "";
+  if (!scannerCanvas) scannerCanvas = document.createElement("canvas");
+  scannerCanvas.width = width;
+  scannerCanvas.height = height;
+  const ctx = scannerCanvas.getContext("2d", { willReadFrequently: true });
+  ctx.drawImage(video, 0, 0, width, height);
+  const image = ctx.getImageData(0, 0, width, height);
+  const result = decode(image.data, width, height, { inversionAttempts: "attemptBoth" });
+  return result?.data || "";
+}
+
+function handleConsumableScan(raw) {
+  if (state.sheet?.kind !== "scan" || state.busy || !canScanConsumableQr(state.session)) return;
+  if (raw === lastScanValue) return;
+  lastScanValue = raw;
+  lastScanAt = Date.now();
+  const matched = matchConsumableQr(state.snapshot?.consumables || [], raw);
+  if (!matched.ok) {
+    showScanError(matched.error);
+    return;
+  }
+  if (!state.sheet.batch) state.sheet.batch = preserveScanBatch();
+  const result = addScanQueueItem(state.sheet.batch.items, matched.item);
+  state.sheet.batch.items = result.queue;
+  if (result.duplicate) {
+    showScanError("");
+    showToast(`Already in batch: ${matched.item.name}`);
+    return;
+  }
+  if (!state.sheet.batch.quantities) state.sheet.batch.quantities = {};
+  state.sheet.batch.quantities[matched.item.sheetRow] = "1";
+  showScanError("");
+  showToast(`✓ Added: ${matched.item.name}`);
+}
+
+async function scanFrame() {
+  scannerLoop = 0;
+  if (state.sheet?.kind !== "scan" || !scannerStream) return;
+  const video = document.querySelector("#scan-video");
+  if (video && video.readyState >= 2) {
+    try {
+      const raw = await detectQr(video);
+      if (raw) handleConsumableScan(raw);
+    } catch {
+      /* keep scanning */
+    }
+  }
+  if (state.sheet?.kind === "scan" && scannerStream) scannerLoop = requestAnimationFrame(scanFrame);
+}
+
+async function attachScanner() {
+  const video = document.querySelector("#scan-video");
+  if (!video || state.sheet?.kind !== "scan") return;
+  video.setAttribute("playsinline", "true");
+  video.setAttribute("webkit-playsinline", "true");
+  video.muted = true;
+  video.playsInline = true;
+  video.autoplay = true;
+  if (state.sheet.cameraError) return;
+  if (scannerStream) {
+    if (video.srcObject !== scannerStream) video.srcObject = scannerStream;
+    try { await video.play(); } catch { /* The next tap can start playback. */ }
+    if (!scannerLoop) scannerLoop = requestAnimationFrame(scanFrame);
+    return;
+  }
+  if (scannerStarting) return;
+  if (!navigator.mediaDevices?.getUserMedia) {
+    state.sheet.cameraError = cameraErrorMessage();
+    render();
+    return;
+  }
+  const seq = ++scannerSeq;
+  scannerStarting = true;
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { facingMode: { ideal: "environment" } },
+    });
+    if (seq !== scannerSeq || state.sheet?.kind !== "scan") {
+      stream.getTracks().forEach((track) => track.stop());
+      return;
+    }
+    scannerStream = stream;
+    const live = document.querySelector("#scan-video") || video;
+    live.setAttribute("playsinline", "true");
+    live.muted = true;
+    live.playsInline = true;
+    live.srcObject = stream;
+    await live.play();
+    scannerLoop = requestAnimationFrame(scanFrame);
+  } catch (error) {
+    if (seq !== scannerSeq || state.sheet?.kind !== "scan") return;
+    state.sheet.cameraError = cameraErrorMessage(error);
+    const err = document.querySelector("#scan-camera-error");
+    if (err) {
+      err.hidden = false;
+      err.textContent = state.sheet.cameraError;
+    } else render();
+  } finally {
+    if (seq === scannerSeq) scannerStarting = false;
+  }
+}
+
+async function submitScanBatch() {
+  if (state.busy || !canScanConsumableQr(state.session) || state.sheet?.kind !== "scan-batch") return;
+  captureOpenForm();
+  const error = scanBatchError(state.sheet, state.session);
+  if (error) {
+    state.sheet.error = error;
+    render();
+    return;
+  }
+  const items = state.sheet.items || [];
+  const payloads = scanBatchPayloads(state.sheet, state.session.name, todaySheetDate(), state.session);
+  state.busy = true;
+  state.sheet.error = "";
+  state.sheet.progress = `Saving 1 of ${items.length}…`;
+  render();
+  let logged = 0;
+  try {
+    for (const payload of payloads) {
+      state.sheet.progress = `Saving ${logged + 1} of ${payloads.length}…`;
+      render();
+      await apiPost("employeeLogConsumable", payload, state.session.token);
+      logged++;
+    }
+    state.saveEpoch += 1;
+    state.busy = false;
+    state.sheet = null;
+    showToast(batchConsumablesMessage(logged, payloads.length));
+    await refresh();
+  } catch (error) {
+    state.busy = false;
+    if (logged === 0) {
+      if (state.sheet) {
+        state.sheet.progress = "";
+        state.sheet.error = error.message || "Not saved — Retry";
+      }
+      render();
+      return;
+    }
+    state.saveEpoch += 1;
+    const remaining = items.slice(logged);
+    const quantities = {};
+    remaining.forEach((item) => { quantities[item.sheetRow] = state.sheet.quantities?.[item.sheetRow] ?? "1"; });
+    state.sheet.items = remaining;
+    state.sheet.quantities = quantities;
+    state.sheet.progress = "";
+    state.sheet.error = `${batchConsumablesMessage(logged, payloads.length)}. ${error.message || "Not saved — Retry"}`;
     render();
   }
 }

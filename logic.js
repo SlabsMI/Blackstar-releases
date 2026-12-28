@@ -140,6 +140,181 @@ export function canEditConsumableLog(session) {
   return manager && active;
 }
 
+export function canScanConsumableQr(session) {
+  return writeActionsEnabled(session);
+}
+
+export const CONSUMABLE_QR_PREFIX = "BLACKSTAR:CONSUMABLE:";
+export const CONSUMABLE_QR_NOT_FOUND = "Item not found in Consumables Inventory";
+
+export function parseConsumableQr(raw) {
+  const text = String(raw || "").trim();
+  if (!text) return "";
+  const prefix = CONSUMABLE_QR_PREFIX.toLowerCase();
+  if (text.toLowerCase().startsWith(prefix)) return text.slice(CONSUMABLE_QR_PREFIX.length).trim();
+  return text;
+}
+
+export function matchConsumableQr(items, raw) {
+  const name = parseConsumableQr(raw);
+  if (!name) return { ok: false, error: CONSUMABLE_QR_NOT_FOUND, name: "" };
+  const needle = name.toLowerCase();
+  const item = (items || []).find((row) => String(row?.name || "").trim().toLowerCase() === needle) || null;
+  if (!item) return { ok: false, error: CONSUMABLE_QR_NOT_FOUND, name };
+  return { ok: true, item, name: item.name };
+}
+
+export function scanLogAllowsReturn(session) {
+  if (!session?.token) return false;
+  const manager = session.isManager === true || session.role === "manager";
+  const active = session.active !== false && session.active !== "No";
+  return manager && active;
+}
+
+export function scanLogMode(mode, session) {
+  if (mode === "out") return "out";
+  if (mode === "return" && (!session || scanLogAllowsReturn(session))) return "return";
+  return "in";
+}
+
+export function scanLogDirection(mode, session) {
+  const normalized = scanLogMode(mode, session);
+  if (normalized === "out") return "Out";
+  if (normalized === "return") return "Returned";
+  return "Received";
+}
+
+export function scanLogJobsiteRequired(mode, session) {
+  return scanLogMode(mode, session) === "out";
+}
+
+export function scanLogJobsiteValue(fields) {
+  return String((fields?.custom || "").trim() || fields?.jobsite || "").trim();
+}
+
+export function scanLogSheet(item) {
+  return {
+    kind: "scan-log",
+    item,
+    mode: "in",
+    qty: "1",
+    jobsite: "",
+    custom: "",
+    note: "",
+    error: "",
+    focusQty: true,
+  };
+}
+
+export function scanLogError(fields, session) {
+  const qty = Number(fields?.qty);
+  if (!qty || qty <= 0) return "Enter a quantity greater than zero.";
+  const site = scanLogJobsiteValue(fields);
+  if (scanLogJobsiteRequired(fields?.mode, session)) return jobsiteError(site);
+  if (site) return jobsiteError(site);
+  return null;
+}
+
+export function scanLogPayload(item, qty, mode, jobsite, employeeName, userNote, date, session) {
+  const unit = assignedUnit(item.unit) || item.unit;
+  const base = `Unit: ${unit}`;
+  const extra = String(userNote || "").trim();
+  return {
+    item: item.name.trim(),
+    direction: scanLogDirection(mode, session),
+    qty: formatQuantity(qty),
+    jobsite: String(jobsite || "").trim(),
+    employee: String(employeeName || "").trim(),
+    notes: extra ? `${base}${SEP}${extra}` : base,
+    date,
+  };
+}
+
+export function afterScanLogSave(scanNext) {
+  return scanNext ? { kind: "scan", error: "", cameraError: "", batch: emptyScanBatch() } : null;
+}
+
+export function emptyScanBatch() {
+  return { items: [], quantities: {}, mode: "in", jobsite: "", custom: "", note: "" };
+}
+
+export function scanCameraSheet(batch) {
+  return { kind: "scan", error: "", cameraError: "", batch: batch || emptyScanBatch() };
+}
+
+export function scanQueueHasItem(queue, item) {
+  const row = String(item?.sheetRow ?? "");
+  const name = String(item?.name || "").trim().toLowerCase();
+  return (queue || []).some((entry) => String(entry.sheetRow) === row || String(entry.name || "").trim().toLowerCase() === name);
+}
+
+export function addScanQueueItem(queue, item) {
+  const current = queue || [];
+  if (!item) return { queue: current, added: false, duplicate: false };
+  if (scanQueueHasItem(current, item)) return { queue: current, added: false, duplicate: true, item };
+  return { queue: [...current, item], added: true, duplicate: false, item };
+}
+
+export function removeScanQueueItem(queue, sheetRow) {
+  return (queue || []).filter((item) => String(item.sheetRow) !== String(sheetRow));
+}
+
+export function preserveScanBatch(source) {
+  const batch = source?.batch || source || {};
+  const items = batch.items || [];
+  const quantities = { ...(batch.quantities || {}) };
+  items.forEach((item) => {
+    if (quantities[item.sheetRow] == null) quantities[item.sheetRow] = item.qty || "1";
+  });
+  return {
+    items,
+    quantities,
+    mode: batch.mode || "in",
+    jobsite: batch.jobsite || "",
+    custom: batch.custom || "",
+    note: batch.note || "",
+  };
+}
+
+export function scanBatchSheet(batch) {
+  const preserved = preserveScanBatch(batch);
+  return {
+    kind: "scan-batch",
+    ...preserved,
+    error: "",
+    progress: "",
+    focusQty: true,
+  };
+}
+
+export function scanBatchError(fields, session) {
+  const items = fields?.items || [];
+  if (!items.length) return "Scan at least one item.";
+  const quantities = fields?.quantities || {};
+  for (const item of items) {
+    const qty = Number(quantities[item.sheetRow] ?? item.qty);
+    if (!qty || qty <= 0) return "Enter a quantity greater than zero for each item.";
+  }
+  const site = scanLogJobsiteValue(fields);
+  if (scanLogJobsiteRequired(fields?.mode, session)) return jobsiteError(site);
+  if (site) return jobsiteError(site);
+  return null;
+}
+
+export function scanBatchPayloads(fields, employeeName, date, session) {
+  const jobsite = scanLogJobsiteValue(fields);
+  return (fields?.items || []).map((item) => scanLogPayload(
+    item,
+    Number(fields.quantities?.[item.sheetRow] ?? item.qty),
+    fields.mode,
+    jobsite,
+    employeeName,
+    fields.note,
+    date,
+    session,
+  ));
+}
+
 export function pinStepFor(person) {
   return person?.pinSet ? "enter" : "create";
 }
