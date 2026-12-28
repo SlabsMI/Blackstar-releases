@@ -24,6 +24,15 @@ import {
   shouldApplyRefresh,
   writeActionsEnabled,
   canEditConsumableLog,
+  canScanConsumableQr,
+  parseConsumableQr,
+  matchConsumableQr,
+  scanLogSheet,
+  scanLogError,
+  scanLogPayload,
+  scanLogMode,
+  afterScanLogSave,
+  CONSUMABLE_QR_NOT_FOUND,
   pinStepFor,
   pinAction,
   sessionRole,
@@ -265,5 +274,62 @@ assert.equal(edited.qty, 0.25);
 assert.equal(edited.expected.item, "Tapcons");
 assert.equal(edited.expected.qty, 0.25);
 assert.equal(edited.expected.notes, "Frames");
+
+const screws = { sheetRow: 8, name: '1 1/4" Construction Screws', unit: "box", onHand: "4 boxes", category: "Fasteners" };
+const inventory = [
+  screws,
+  { sheetRow: 9, name: "Tapcons", unit: "box", onHand: "2 boxes", category: "Fasteners" },
+];
+assert.equal(parseConsumableQr('  BLACKSTAR:CONSUMABLE:1 1/4" Construction Screws  '), '1 1/4" Construction Screws');
+assert.equal(parseConsumableQr('blackstar:consumable:  Tapcons '), "Tapcons");
+assert.equal(parseConsumableQr('1 1/4" Construction Screws'), '1 1/4" Construction Screws');
+assert.equal(parseConsumableQr("   "), "");
+assert.equal(matchConsumableQr(inventory, 'BLACKSTAR:CONSUMABLE:1 1/4" Construction Screws').item.name, '1 1/4" Construction Screws');
+assert.equal(matchConsumableQr(inventory, '  blackstar:consumable:1 1/4" construction screws ').ok, true);
+assert.equal(matchConsumableQr(inventory, '1 1/4" Construction Screws').item.sheetRow, 8);
+assert.equal(matchConsumableQr(inventory, "TAPCONS").item.name, "Tapcons");
+assert.equal(matchConsumableQr(inventory, "BLACKSTAR:CONSUMABLE:Unknown Item").ok, false);
+assert.equal(matchConsumableQr(inventory, "BLACKSTAR:CONSUMABLE:Unknown Item").error, CONSUMABLE_QR_NOT_FOUND);
+assert.equal(matchConsumableQr(inventory, "Missing Screws").error, "Item not found in Consumables Inventory");
+assert.equal(matchConsumableQr(inventory, "").error, CONSUMABLE_QR_NOT_FOUND);
+assert.equal(matchConsumableQr(inventory, "BLACKSTAR:TOOL:Tapcons").ok, false);
+
+assert.equal(canScanConsumableQr({ role: "manager", isManager: true, token: "manager-session" }), true);
+assert.equal(canScanConsumableQr({ role: "foreman", isForeman: true, token: "foreman-session" }), true);
+assert.equal(canScanConsumableQr({ role: "employee", isForeman: false, token: "emp-session" }), false);
+assert.equal(canScanConsumableQr({ role: "manager", isManager: true }), false);
+assert.equal(canScanConsumableQr({ role: "foreman", isForeman: true }), false);
+assert.equal(writeActionsEnabled({ role: "foreman", isForeman: true, token: "foreman-session" }), true);
+assert.equal(canEditConsumableLog({ role: "foreman", isForeman: true, token: "foreman-session" }), false);
+assert.equal(canEditConsumableLog({ role: "employee", token: "employee-session" }), false);
+assert.equal(canEditConsumableLog({ role: "manager", token: "manager-session" }), true);
+
+const scanSheet = scanLogSheet(screws);
+assert.equal(scanSheet.kind, "scan-log");
+assert.equal(scanSheet.mode, "in");
+assert.equal(scanSheet.item.name, '1 1/4" Construction Screws');
+assert.equal(scanSheet.qty, "");
+assert.equal(scanSheet.focusQty, true);
+assert.equal(scanLogMode("out"), "out");
+assert.equal(scanLogMode("in"), "in");
+assert.equal(scanLogMode(""), "in");
+assert.equal(scanLogError({ qty: "", mode: "in" }), "Enter a quantity greater than zero.");
+assert.equal(scanLogError({ qty: "2", mode: "in" }), null);
+assert.equal(scanLogError({ qty: "1", mode: "out", jobsite: "" }), "Choose a jobsite or type a new one.");
+assert.equal(scanLogError({ qty: "1", mode: "out", jobsite: "Quincy St" }), null);
+const checkIn = scanLogPayload(screws, 3, "in", "Quincy St", "Morgan Hale", "", "12/28/2026");
+assert.equal(checkIn.direction, "Received");
+assert.equal(checkIn.item, '1 1/4" Construction Screws');
+assert.equal(checkIn.qty, "3");
+assert.equal(checkIn.jobsite, "");
+assert.equal(checkIn.employee, "Morgan Hale");
+assert.equal(envelope("employeeLogConsumable", checkIn, "manager-session").action, "employeeLogConsumable");
+const checkOut = scanLogPayload(screws, 1, "out", "Quincy St", "Andy Kreps", "Frames", "12/28/2026");
+assert.equal(checkOut.direction, "Out");
+assert.equal(checkOut.jobsite, "Quincy St");
+assert.equal(checkOut.notes.includes("Frames"), true);
+assert.equal(afterScanLogSave(true).kind, "scan");
+assert.equal(afterScanLogSave(true).error, "");
+assert.equal(afterScanLogSave(false), null);
 
 console.log("web logic tests passed");

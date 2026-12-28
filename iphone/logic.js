@@ -140,6 +140,75 @@ export function canEditConsumableLog(session) {
   return manager && active;
 }
 
+export function canScanConsumableQr(session) {
+  return writeActionsEnabled(session);
+}
+
+export const CONSUMABLE_QR_PREFIX = "BLACKSTAR:CONSUMABLE:";
+export const CONSUMABLE_QR_NOT_FOUND = "Item not found in Consumables Inventory";
+
+export function parseConsumableQr(raw) {
+  const text = String(raw || "").trim();
+  if (!text) return "";
+  const prefix = CONSUMABLE_QR_PREFIX.toLowerCase();
+  if (text.toLowerCase().startsWith(prefix)) return text.slice(CONSUMABLE_QR_PREFIX.length).trim();
+  return text;
+}
+
+export function matchConsumableQr(items, raw) {
+  const name = parseConsumableQr(raw);
+  if (!name) return { ok: false, error: CONSUMABLE_QR_NOT_FOUND, name: "" };
+  const needle = name.toLowerCase();
+  const item = (items || []).find((row) => String(row?.name || "").trim().toLowerCase() === needle) || null;
+  if (!item) return { ok: false, error: CONSUMABLE_QR_NOT_FOUND, name };
+  return { ok: true, item, name: item.name };
+}
+
+export function scanLogMode(mode) {
+  return mode === "out" ? "out" : "in";
+}
+
+export function scanLogSheet(item) {
+  return {
+    kind: "scan-log",
+    item,
+    mode: "in",
+    qty: "",
+    jobsite: "",
+    custom: "",
+    note: "",
+    error: "",
+    focusQty: true,
+  };
+}
+
+export function scanLogError(fields) {
+  const qty = Number(fields?.qty);
+  if (!Number.isFinite(qty) || qty <= 0) return "Enter a quantity greater than zero.";
+  if (scanLogMode(fields?.mode) === "out") return jobsiteError((fields?.custom || "").trim() || fields?.jobsite || "");
+  return null;
+}
+
+export function scanLogPayload(item, qty, mode, jobsite, employeeName, userNote, date) {
+  const unit = assignedUnit(item.unit) || item.unit;
+  const outbound = scanLogMode(mode) === "out";
+  const base = outbound ? `Unit: ${unit}` : `Warehouse check-in${SEP}Unit: ${unit}`;
+  const extra = String(userNote || "").trim();
+  return {
+    item: item.name.trim(),
+    direction: outbound ? "Out" : "Received",
+    qty: formatQuantity(qty),
+    jobsite: outbound ? String(jobsite || "").trim() : "",
+    employee: String(employeeName || "").trim(),
+    notes: extra ? `${base}${SEP}${extra}` : base,
+    date,
+  };
+}
+
+export function afterScanLogSave(scanNext) {
+  return scanNext ? { kind: "scan", error: "", cameraError: "" } : null;
+}
+
 export function pinStepFor(person) {
   return person?.pinSet ? "enter" : "create";
 }
