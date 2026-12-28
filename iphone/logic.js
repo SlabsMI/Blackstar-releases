@@ -75,14 +75,16 @@ function staffFromJson(value) {
     const number = normalizeNumber(field(row, ["employeeNumber", "number", "Employee Number"]));
     const name = field(row, ["employeeName", "name", "Employee Name"]);
     if (!number || !name) return null;
-    const foreman = row.isForeman === true || String(row.role || "").toLowerCase() === "foreman";
+    const roleText = String(row.role || "").toLowerCase();
+    const manager = row.isManager === true || roleText === "manager";
+    const foreman = !manager && (row.isForeman === true || roleText === "foreman");
     return {
       number,
       name,
       active: String(field(row, ["active", "Active"])).toLowerCase() === "yes",
       notes: field(row, ["notes", "Notes"]),
-      role: foreman ? "foreman" : "employee",
-      isForeman: foreman,
+      role: manager ? "manager" : foreman ? "foreman" : "employee",
+      isForeman: foreman || manager,
       pinSet: row.pinSet === true || row.hasPin === true,
     };
   }).filter(Boolean);
@@ -122,7 +124,7 @@ export function mergeRoster(employees, foremen) {
 
 export function canChangeStock(person) {
   if (!person) return false;
-  const foreman = person.isForeman === true || person.role === "foreman";
+  const foreman = person.isForeman === true || person.role === "foreman" || person.role === "manager";
   const active = person.active !== false && person.active !== "No";
   return foreman && active;
 }
@@ -140,8 +142,10 @@ export function pinAction(creating) {
 }
 
 export function sessionRole(data, fallback) {
+  if (data?.role === "manager" || data?.isManager === true) return "manager";
   if (data?.isForeman === true || data?.role === "foreman") return "foreman";
   if (data?.isForeman === false || data?.role === "employee") return "employee";
+  if (fallback === "manager") return "manager";
   return fallback === "foreman" ? "foreman" : "employee";
 }
 
@@ -281,6 +285,83 @@ export function visibleTools(tools, filter, employeeName, query) {
   });
 }
 
+export function parseConsumablesLog(table) {
+  const entries = [];
+  (table || []).forEach((row, index) => {
+    const sheetRow = index + 1;
+    if (sheetRow < 3) return;
+    const date = String(row?.[0] || "").trim();
+    const item = String(row?.[1] || "").trim();
+    if (!date && !item) return;
+    entries.push({
+      sheetRow,
+      date,
+      item,
+      jobsite: String(row?.[2] || "").trim(),
+      employee: String(row?.[3] || "").trim(),
+      direction: String(row?.[4] || "").trim(),
+      qty: String(row?.[5] || "").trim(),
+      unit: String(row?.[6] || "").trim(),
+      notes: String(row?.[7] || "").trim(),
+    });
+  });
+  return entries.sort((a, b) => {
+    const left = logDateValue(a.date);
+    const right = logDateValue(b.date);
+    if (left !== right) return right - left;
+    return b.sheetRow - a.sheetRow;
+  });
+}
+
+function logDateValue(raw) {
+  const text = String(raw || "").trim();
+  const iso = text.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (iso) return Date.UTC(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3]));
+  const sheet = text.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (sheet) return Date.UTC(Number(sheet[3]), Number(sheet[1]) - 1, Number(sheet[2]));
+  return 0;
+}
+
+export function logDateInput(raw) {
+  const text = String(raw || "").trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return text;
+  const sheet = text.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (!sheet) return "";
+  return `${sheet[3]}-${sheet[1].padStart(2, "0")}-${sheet[2].padStart(2, "0")}`;
+}
+
+export function editLogError(fields) {
+  if (!String(fields?.item || "").trim()) return "Choose an item.";
+  const qty = Number(fields?.qty);
+  if (!Number.isFinite(qty) || qty <= 0) return "Enter a quantity greater than zero.";
+  if (!["Out", "Received", "Returned"].includes(fields?.direction)) return "Choose Out, Received, or Returned.";
+  if (!String(fields?.date || "").trim()) return "Choose a date.";
+  return null;
+}
+
+export function editLogPayload(entry, fields) {
+  const qty = Number(fields.qty);
+  return {
+    row: entry.sheetRow,
+    date: String(fields.date || "").trim(),
+    item: String(fields.item || "").trim(),
+    jobsite: String(fields.jobsite || "").trim(),
+    employee: String(fields.employee || "").trim(),
+    direction: fields.direction,
+    qty,
+    notes: String(fields.notes || "").trim(),
+    expected: {
+      date: entry.date,
+      item: entry.item,
+      jobsite: entry.jobsite,
+      employee: entry.employee,
+      direction: entry.direction,
+      qty: Number(entry.qty),
+      notes: entry.notes,
+    },
+  };
+}
+
 export function parseConsumables(table) {
   let category = "";
   const items = [];
@@ -413,6 +494,7 @@ export function parseSnapshot(data) {
     error: data?.error || data?.message || null,
     tools: parseTools(data?.tracker),
     consumables: parseConsumables(data?.consumables),
+    consumablesLog: parseConsumablesLog(data?.consumablesLog),
     jobsites: collectJobsites(data?.tracker, data?.currentJobs),
     roster: staffPresent ? staffFromJson(data.staff) : employeesPresent ? mergeRoster(employees, foremen) : [],
     employeesPresent,

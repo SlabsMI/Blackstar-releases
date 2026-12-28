@@ -35,6 +35,10 @@ import {
   HOLD_MS,
   normalizeTheme,
   localIsoDate,
+  parseConsumablesLog,
+  editLogPayload,
+  editLogError,
+  logDateInput,
   INVALID,
 } from "./logic.js";
 
@@ -212,5 +216,35 @@ assert.equal(normalizeTheme(null), "light");
 assert.equal(normalizeTheme("nope"), "light");
 assert.equal(localIsoDate(new Date(2026, 11, 26, 21, 30)), "2026-12-26");
 assert.equal(localIsoDate(new Date(2026, 0, 5, 0, 15)), "2026-01-05");
+
+const logRows = parseConsumablesLog([
+  ["Date", "Item", "Jobsite", "Employee", "Direction", "Qty", "Unit", "Notes"],
+  ["", "", "", "", "", "", "", ""],
+  ["12/18/2026", "Tapcons", "Quincy St", "Seth Baglia", "Out", "0.25", "box", "Frames"],
+  ["12/28/2026", "Saw Blade", "House Framing", "Cody Dalenberg", "Out", "1.00", "each", ""],
+]);
+assert.equal(logRows.length, 2);
+assert.equal(logRows[0].sheetRow, 4);
+assert.equal(logRows[0].item, "Saw Blade");
+assert.equal(logRows[1].sheetRow, 3);
+assert.equal(logRows[1].qty, "0.25");
+assert.equal(logDateInput("12/28/2026"), "2026-12-28");
+assert.equal(editLogError({ item: "", qty: "1", direction: "Out", date: "2026-12-28" }), "Choose an item.");
+assert.equal(editLogError({ item: "Tapcons", qty: "0", direction: "Out", date: "2026-12-28" }), "Enter a quantity greater than zero.");
+assert.equal(editLogError({ item: "Tapcons", qty: "0.25", direction: "Out", date: "2026-12-28" }), null);
+const edited = editLogPayload(logRows[1], {
+  date: "2026-12-28",
+  item: "Tapcons",
+  jobsite: "Quincy St",
+  employee: "Seth Baglia",
+  direction: "Out",
+  qty: "0.25",
+  notes: "Frames",
+});
+assert.equal(edited.row, 3);
+assert.equal(edited.qty, 0.25);
+assert.equal(edited.expected.item, "Tapcons");
+assert.equal(edited.expected.qty, 0.25);
+assert.equal(edited.expected.notes, "Frames");
 
 console.log("web logic tests passed");

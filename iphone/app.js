@@ -5,7 +5,7 @@ import {
   isUpcoming, formatQuantity, parseCerts, certsUnavailable, parseLeaderboard, rankCertLeaderboard, crewHistoryStep, shouldApplyRefresh,
   writeActionsEnabled, pinStepFor, pinAction, sessionRole,
   batchCheckoutEligible, batchMineEligible, batchToolsMessage, batchConsumablesMessage, batchQuantitiesReady,
-  holdMovedTooFar, HOLD_MS, normalizeTheme,
+  holdMovedTooFar, HOLD_MS, normalizeTheme, editLogPayload, editLogError, logDateInput,
 } from "./logic.js?v=1.0.29";
 
 const VERSION = "1.0.29";
@@ -46,6 +46,7 @@ const state = {
   selectedTools: [],
   selectedItems: [],
   theme: "light",
+  consumableView: "inventory",
 };
 
 function applyTheme(theme) {
@@ -310,11 +311,17 @@ function toolCards() {
 }
 
 function consumableCards() {
+  const logView = state.consumableView === "log";
+  const toggle = `<div class="seg">
+    <button type="button" data-consumableview="inventory" class="${logView ? "" : "on"}">Inventory</button>
+    <button type="button" data-consumableview="log" class="${logView ? "on" : ""}">Log</button>
+  </div>`;
+  if (logView) return toggle + consumableLogCards();
   const q = state.query.toLowerCase();
   const items = (state.snapshot?.consumables || []).filter((item) => !q || `${item.name} ${item.category}`.toLowerCase().includes(q));
   const write = writeActionsEnabled(state.session);
   const selecting = state.selectMode === "consumables";
-  let html = `<input class="search" data-query="consumables" placeholder="Search item or category" value="${esc(state.query)}">`;
+  let html = `${toggle}<input class="search" data-query="consumables" placeholder="Search item or category" value="${esc(state.query)}">`;
   if (selecting) {
     html += `<div class="select-bar"><strong>${state.selectedItems.length} selected</strong><span><button class="textbtn" data-act="select-all-items">Select All</button><button class="textbtn" data-act="clear-select">Clear</button></span></div>`;
   }
@@ -333,6 +340,27 @@ function consumableCards() {
   }
   if (selecting) {
     html += `<div class="batch-bar"><button class="compact" data-act="batch-log" ${state.busy || !state.selectedItems.length ? "disabled" : ""}>${state.busy ? "Saving…" : "Log Selected"}</button></div>`;
+  }
+  return html;
+}
+
+function consumableLogCards() {
+  const write = writeActionsEnabled(state.session);
+  const q = state.query.toLowerCase();
+  const rows = (state.snapshot?.consumablesLog || []).filter((row) => !q || `${row.date} ${row.item} ${row.jobsite} ${row.employee} ${row.direction} ${row.notes}`.toLowerCase().includes(q));
+  let html = `<input class="search" data-query="consumables" placeholder="Search the log" value="${esc(state.query)}">`;
+  if (!rows.length) html += `<p class="muted" style="padding:0 16px">No log entries.</p>`;
+  for (const row of rows) {
+    const qty = row.unit ? `${row.qty} ${row.unit}` : row.qty;
+    html += `<article class="card log-card">
+      <div class="grow">
+        <strong>${esc(row.item)}</strong>
+        <small>${esc(row.date)} · ${esc(row.direction)} · ${esc(qty)}</small>
+        <small>${esc(row.employee || "No employee")}${row.jobsite ? ` · ${esc(row.jobsite)}` : ""}</small>
+        ${row.notes ? `<small>${esc(row.notes)}</small>` : ""}
+      </div>
+      ${write ? `<button class="compact" data-act="edit-log" data-row="${row.sheetRow}" ${state.busy ? "disabled" : ""}>Edit</button>` : ""}
+    </article>`;
   }
   return html;
 }
@@ -525,7 +553,7 @@ function requestDetail(id) {
 function renderApp() {
   const session = state.session;
   const write = writeActionsEnabled(session);
-  const title = `${session.name}${SEP}#${session.number}${SEP}${session.role === "foreman" ? "Foreman" : "Employee"}`;
+  const title = `${session.name}${SEP}#${session.number}${SEP}${session.role === "manager" ? "Manager" : session.role === "foreman" ? "Foreman" : "Employee"}`;
   const body = state.tab === "tools" ? toolCards() : state.tab === "consumables" ? consumableCards() : state.tab === "certs" ? certCards() : requestCards();
   return `<header class="header"><div class="header-row"><div>
       <p class="kicker">BLACKSTAR EMPLOYEES</p>
@@ -609,6 +637,31 @@ function sheetHtml() {
       <button class="textbtn" type="button" data-act="close-sheet">Close</button>
     </form></div>`;
   }
+  if (sheet.kind === "edit-log") {
+    const items = state.snapshot?.consumables || [];
+    const names = [...new Set(items.map((item) => item.name))];
+    if (sheet.item && !names.includes(sheet.item)) names.unshift(sheet.item);
+    return `<div class="sheet"><form class="panel" data-form="edit-log">
+      <h2>Edit log entry</h2>
+      <label>Date</label>
+      <input name="date" class="field" type="date" value="${esc(sheet.date || "")}">
+      <label>Item</label>
+      <select name="item" class="field">${names.map((name) => `<option ${sheet.item === name ? "selected" : ""}>${esc(name)}</option>`).join("")}</select>
+      <label>Direction</label>
+      <select name="direction" class="field">${["Out", "Received", "Returned"].map((name) => `<option ${sheet.direction === name ? "selected" : ""}>${name}</option>`).join("")}</select>
+      <label>Quantity</label>
+      <input name="qty" class="field" inputmode="decimal" step="0.25" value="${esc(sheet.qty || "")}">
+      <label>Jobsite</label>
+      <input name="jobsite" class="field" value="${esc(sheet.jobsite || "")}">
+      <label>Employee</label>
+      <input name="employee" class="field" value="${esc(sheet.employee || "")}">
+      <label>Notes</label>
+      <input name="note" class="field" value="${esc(sheet.note || "")}">
+      ${sheet.error ? `<p class="danger">${esc(sheet.error)}</p>` : ""}
+      <button class="primary" type="submit" ${state.busy ? "disabled" : ""}>${state.busy ? "Saving…" : "Save"}</button>
+      <button class="textbtn" type="button" data-act="close-sheet">Close</button>
+    </form></div>`;
+  }
   if (sheet.kind === "pick") {
     const q = (sheet.query || "").toLowerCase();
     const rows = sheet.what === "tool"
@@ -645,12 +698,16 @@ function settingsHtml() {
 }
 
 function captureOpenForm() {
-  const form = document.querySelector("form[data-form='checkout'], form[data-form='use'], form[data-form='batch-tools'], form[data-form='batch-log']");
+  const form = document.querySelector("form[data-form='checkout'], form[data-form='use'], form[data-form='batch-tools'], form[data-form='batch-log'], form[data-form='edit-log']");
   if (!form || !state.sheet) return;
   if (form.jobsite) state.sheet.jobsite = form.jobsite.value;
   if (form.custom) state.sheet.custom = form.custom.value;
   if (form.note) state.sheet.note = form.note.value;
   if (form.qty) state.sheet.qty = form.qty.value;
+  if (form.date) state.sheet.date = form.date.value;
+  if (form.item) state.sheet.item = form.item.value;
+  if (form.direction) state.sheet.direction = form.direction.value;
+  if (form.employee) state.sheet.employee = form.employee.value;
   form.querySelectorAll("[data-batch-qty]").forEach((input) => {
     if (!state.sheet.quantities) state.sheet.quantities = {};
     state.sheet.quantities[input.dataset.batchQty] = input.value;
@@ -873,6 +930,25 @@ document.addEventListener("click", async (event) => {
   if (act === "crew-open") { enterCrewDetail(el.dataset.crew || ""); render(); }
   if (act === "crew-back") { enterCrewList(); render(); }
   if (event.target.dataset.tab) { state.tab = event.target.dataset.tab; state.query = ""; clearSelect(); render(); }
+  if (event.target.dataset.consumableview) { state.consumableView = event.target.dataset.consumableview; state.query = ""; clearSelect(); render(); }
+  if (act === "edit-log") {
+    if (state.busy || !writeActionsEnabled(state.session)) return;
+    const entry = (state.snapshot?.consumablesLog || []).find((row) => String(row.sheetRow) === el.dataset.row);
+    if (!entry) return;
+    state.sheet = {
+      kind: "edit-log",
+      entry,
+      date: logDateInput(entry.date),
+      item: entry.item,
+      direction: entry.direction || "Out",
+      qty: entry.qty,
+      jobsite: entry.jobsite,
+      employee: entry.employee,
+      note: entry.notes,
+      error: "",
+    };
+    render();
+  }
   if (event.target.dataset.reqmode) { state.requestMode = event.target.dataset.reqmode; state.openRequest = null; render(); }
   if (act === "clear-select") { clearSelect(); render(); }
   if (act === "select-all-tools") {
@@ -1012,12 +1088,13 @@ document.addEventListener("input", (event) => {
 
 document.addEventListener("submit", (event) => {
   const form = event.target;
-  if (form.dataset.form === "checkout" || form.dataset.form === "use" || form.dataset.form === "batch-tools" || form.dataset.form === "batch-log") {
+  if (form.dataset.form === "checkout" || form.dataset.form === "use" || form.dataset.form === "batch-tools" || form.dataset.form === "batch-log" || form.dataset.form === "edit-log") {
     event.preventDefault();
     if (state.busy) return;
     if (form.dataset.form === "checkout") checkout(form);
     else if (form.dataset.form === "use") useItem(form);
     else if (form.dataset.form === "batch-tools") saveBatchTools();
+    else if (form.dataset.form === "edit-log") saveLogEdit();
     else logBatchItems();
   }
 });
@@ -1214,6 +1291,44 @@ async function logBatchItems() {
       await refresh();
       return;
     }
+    render();
+  }
+}
+
+async function saveLogEdit() {
+  if (state.busy || !writeActionsEnabled(state.session) || state.sheet?.kind !== "edit-log") return;
+  captureOpenForm();
+  const fields = {
+    date: state.sheet.date,
+    item: state.sheet.item,
+    direction: state.sheet.direction,
+    qty: state.sheet.qty,
+    jobsite: state.sheet.jobsite,
+    employee: state.sheet.employee,
+    notes: state.sheet.note,
+  };
+  const error = editLogError(fields);
+  if (error) {
+    state.sheet.error = error;
+    render();
+    return;
+  }
+  const payload = editLogPayload(state.sheet.entry, fields);
+  state.busy = true;
+  state.sheet.error = "";
+  render();
+  try {
+    const data = await apiPost("employeeUpdateConsumableLog", payload, state.session.token);
+    state.saveEpoch += 1;
+    state.busy = false;
+    state.sheet = null;
+    if (data && (data.consumablesLog || data.tracker || data.consumables)) applyPull(data);
+    showToast("✓ Updated log entry");
+    render();
+    if (!(data && (data.consumablesLog || data.tracker))) await refresh();
+  } catch (error) {
+    state.busy = false;
+    if (state.sheet) state.sheet.error = error.message || "Not saved — Retry";
     render();
   }
 }
