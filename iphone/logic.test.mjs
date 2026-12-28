@@ -23,6 +23,7 @@ import {
   crewHistoryStep,
   shouldApplyRefresh,
   writeActionsEnabled,
+  canEditConsumableLog,
   pinStepFor,
   pinAction,
   sessionRole,
@@ -157,6 +158,7 @@ const staffSnap = parseSnapshot({
     { employeeNumber: "007", employeeName: "Doug Houseman", active: "Yes", role: "employee", isForeman: false, pinSet: true, hasPin: true },
     { employeeNumber: "001", employeeName: "Andy Kreps", active: "Yes", role: "foreman", isForeman: true, pinSet: true, hasPin: true },
     { employeeNumber: "004", employeeName: "Cody Dalenberg", active: "Yes", role: "foreman", isForeman: true, pinSet: false, hasPin: false },
+    { employeeNumber: "010", employeeName: "Morgan Hale", active: "Yes", role: "manager", isManager: true, isForeman: true, pinSet: true, hasPin: true },
     { employeeNumber: "014", employeeName: "Pat Example", active: "No", role: "employee", isForeman: false, pinSet: false, hasPin: false },
   ],
   tracker: [],
@@ -185,6 +187,20 @@ assert.equal(pinStepFor(matchEmployee(staffSnap.roster, "004").employee), "creat
 assert.equal(sessionRole({ role: "foreman", isForeman: true }, "foreman"), "foreman");
 assert.equal(canChangeStock(andyStaff), true);
 assert.equal(writeActionsEnabled({ role: "foreman", isForeman: true, token: "foreman-session" }), true);
+assert.equal(canEditConsumableLog({ role: "foreman", isForeman: true, token: "foreman-session" }), false);
+
+const morgan = matchEmployee(staffSnap.roster, "010").employee;
+assert.equal(morgan.role, "manager");
+assert.equal(morgan.isForeman, true);
+assert.equal(sessionRole({ role: "manager", isManager: true }, "manager"), "manager");
+assert.equal(canChangeStock(morgan), true);
+assert.equal(writeActionsEnabled({ role: "manager", isManager: true, isForeman: true, token: "manager-session" }), true);
+assert.equal(canEditConsumableLog({ role: "manager", isManager: true, token: "manager-session" }), true);
+assert.equal(canEditConsumableLog({ role: "manager", token: "manager-session" }), true);
+assert.equal(canEditConsumableLog({ isManager: true, token: "manager-session" }), true);
+assert.equal(canEditConsumableLog({ role: "manager", isManager: true }), false);
+assert.equal(canEditConsumableLog({ role: "employee", isForeman: false, token: "emp-session" }), false);
+assert.equal(canEditConsumableLog({ role: "foreman", isForeman: true, isManager: false, token: "foreman-session" }), false);
 
 assert.equal(signInError(matchEmployee(staffSnap.roster, "014")), INVALID);
 assert.equal(signInError(matchEmployee(staffSnap.roster, "014")).includes("Pat"), false);
@@ -206,6 +222,9 @@ assert.equal(batchConsumablesMessage(3, 3), "Logged 3 consumables");
 assert.equal(batchQuantitiesReady({ 4: "2", 8: "1.5" }, [4, 8]), true);
 assert.equal(batchQuantitiesReady({ 4: "2", 8: "0" }, [4, 8]), false);
 assert.equal(writeActionsEnabled({ role: "employee", token: "employee-session" }), false);
+assert.equal(canEditConsumableLog({ role: "employee", token: "employee-session" }), false);
+assert.equal(canEditConsumableLog({ role: "foreman", token: "foreman-session" }), false);
+assert.equal(canEditConsumableLog({ role: "manager", token: "manager-session" }), true);
 assert.equal(HOLD_MS, 450);
 assert.equal(holdMovedTooFar(0, 0, 6, 6), false);
 assert.equal(holdMovedTooFar(0, 0, 11, 0), true);
