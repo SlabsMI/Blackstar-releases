@@ -133,6 +133,13 @@ export function writeActionsEnabled(session) {
   return canChangeStock(session) && !!session?.token;
 }
 
+export function canEditConsumableLog(session) {
+  if (!session?.token) return false;
+  const manager = session.isManager === true || session.role === "manager";
+  const active = session.active !== false && session.active !== "No";
+  return manager && active;
+}
+
 export function pinStepFor(person) {
   return person?.pinSet ? "enter" : "create";
 }

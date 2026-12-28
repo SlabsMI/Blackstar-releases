@@ -3,7 +3,7 @@ import {
   visibleTools, statusLabel, isMine, isBroken, isWarehouse, showCheckedOut, displayJobsite, stockLabel, assignedUnit, jobsiteError,
   checkoutPayload, returnPayload, logPayload, envelope, todaySheetDate, localIsoDate, requestFormError,
   isUpcoming, formatQuantity, parseCerts, certsUnavailable, parseLeaderboard, rankCertLeaderboard, crewHistoryStep, shouldApplyRefresh,
-  writeActionsEnabled, pinStepFor, pinAction, sessionRole,
+  writeActionsEnabled, canEditConsumableLog, pinStepFor, pinAction, sessionRole,
   batchCheckoutEligible, batchMineEligible, batchToolsMessage, batchConsumablesMessage, batchQuantitiesReady,
   holdMovedTooFar, HOLD_MS, normalizeTheme, editLogPayload, editLogError, logDateInput,
 } from "./logic.js?v=1.0.29";
@@ -127,7 +127,7 @@ function applyPull(data) {
       saveSession(null);
       return;
     }
-    saveSession({ ...state.session, name: person.name, role: person.role, isForeman: person.role === "foreman", token });
+    saveSession({ ...state.session, name: person.name, role: person.role, isForeman: person.role === "foreman" || person.role === "manager", isManager: person.role === "manager", token });
   }
 }
 
@@ -345,7 +345,7 @@ function consumableCards() {
 }
 
 function consumableLogCards() {
-  const write = writeActionsEnabled(state.session);
+  const canEdit = canEditConsumableLog(state.session);
   const q = state.query.toLowerCase();
   const rows = (state.snapshot?.consumablesLog || []).filter((row) => !q || `${row.date} ${row.item} ${row.jobsite} ${row.employee} ${row.direction} ${row.notes}`.toLowerCase().includes(q));
   let html = `<input class="search" data-query="consumables" placeholder="Search the log" value="${esc(state.query)}">`;
@@ -359,7 +359,7 @@ function consumableLogCards() {
         <small>${esc(row.employee || "No employee")}${row.jobsite ? ` · ${esc(row.jobsite)}` : ""}</small>
         ${row.notes ? `<small>${esc(row.notes)}</small>` : ""}
       </div>
-      ${write ? `<button class="compact" data-act="edit-log" data-row="${row.sheetRow}" ${state.busy ? "disabled" : ""}>Edit</button>` : ""}
+      ${canEdit ? `<button class="compact" data-act="edit-log" data-row="${row.sheetRow}" ${state.busy ? "disabled" : ""}>Edit</button>` : ""}
     </article>`;
   }
   return html;
@@ -638,6 +638,7 @@ function sheetHtml() {
     </form></div>`;
   }
   if (sheet.kind === "edit-log") {
+    if (!canEditConsumableLog(state.session)) return "";
     const items = state.snapshot?.consumables || [];
     const names = [...new Set(items.map((item) => item.name))];
     if (sheet.item && !names.includes(sheet.item)) names.unshift(sheet.item);
@@ -796,7 +797,8 @@ async function finishPin() {
       number: data.employeeNumber || data.number || state.pending.number,
       name: data.employeeName || data.name || state.pending.name,
       role,
-      isForeman: role === "foreman",
+      isForeman: role === "foreman" || role === "manager",
+      isManager: role === "manager",
       token: data.session,
     });
     state.screen = "app";
@@ -932,7 +934,7 @@ document.addEventListener("click", async (event) => {
   if (event.target.dataset.tab) { state.tab = event.target.dataset.tab; state.query = ""; clearSelect(); render(); }
   if (event.target.dataset.consumableview) { state.consumableView = event.target.dataset.consumableview; state.query = ""; clearSelect(); render(); }
   if (act === "edit-log") {
-    if (state.busy || !writeActionsEnabled(state.session)) return;
+    if (state.busy || !canEditConsumableLog(state.session)) return;
     const entry = (state.snapshot?.consumablesLog || []).find((row) => String(row.sheetRow) === el.dataset.row);
     if (!entry) return;
     state.sheet = {
@@ -1296,7 +1298,7 @@ async function logBatchItems() {
 }
 
 async function saveLogEdit() {
-  if (state.busy || !writeActionsEnabled(state.session) || state.sheet?.kind !== "edit-log") return;
+  if (state.busy || !canEditConsumableLog(state.session) || state.sheet?.kind !== "edit-log") return;
   captureOpenForm();
   const fields = {
     date: state.sheet.date,
