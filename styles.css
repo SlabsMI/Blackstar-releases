@@ -51,11 +51,11 @@ html[data-theme="dark"] {
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
-html, body { margin: 0; min-height: 100%; background: var(--bg); }
+html, body { margin: 0; min-height: 100%; max-width: 100%; overflow-x: hidden; background: var(--bg); }
 body { padding-top: var(--safe-top); }
 button, input, select { font: inherit; }
 button { cursor: pointer; }
-#app { height: 100dvh; min-height: 100dvh; display: flex; flex-direction: column; }
+#app { height: 100dvh; min-height: 100dvh; max-width: 100%; display: flex; flex-direction: column; overflow-x: hidden; }
 .screen { padding: 12px 20px 24px; display: flex; flex-direction: column; gap: 14px; }
 .toprow { display: flex; justify-content: space-between; }
 .iconbtn, .textbtn {
@@ -91,12 +91,12 @@ h1 { font-size: 28px; line-height: 1.2; margin: 0; color: var(--ink); }
 .danger { color: var(--danger); text-align: center; margin: 0; }
 .header { padding: 8px 8px 4px 16px; }
 .kicker { color: var(--gold-title); font-size: 12px; font-weight: 800; letter-spacing: 1px; margin: 0; }
-.header h2 { margin: 0; font-size: 22px; }
-.header-row { display: flex; align-items: center; }
-.header-row > div { flex: 1; }
+.header h2 { margin: 0; font-size: 22px; overflow-wrap: anywhere; }
+.header-row { display: flex; align-items: center; min-width: 0; }
+.header-row > div { flex: 1; min-width: 0; }
 .banner { margin: 8px 16px; background: var(--danger-bg); color: var(--danger); border-radius: 10px; padding: 10px 12px; }
 .toast { margin: 8px 16px; background: var(--good-bg); color: var(--good); border-radius: 10px; padding: 10px 12px; font-weight: 700; }
-.pane { flex: 1; min-height: 0; overflow: auto; padding-bottom: 20px; }
+.pane { flex: 1; min-width: 0; min-height: 0; overflow-x: hidden; overflow-y: auto; padding-bottom: 20px; }
 .seg, .nav {
   display: flex; gap: 8px; background: transparent; border-radius: 0; padding: 0; margin: 8px 16px;
 }
@@ -120,8 +120,8 @@ html[data-theme="dark"] .nav button.on .badge { color: #0b0f17; background: #f8f
   -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
 }
 .card .grow { flex: 1; min-width: 0; }
-.card strong { display: block; font-size: 15px; }
-.card small { color: var(--muted); display: block; }
+.card strong { display: block; font-size: 15px; overflow-wrap: anywhere; }
+.card small { color: var(--muted); display: block; overflow-wrap: anywhere; }
 .log-card { align-items: flex-start; }
 .sheet .panel label { font-size: 13px; font-weight: 700; color: var(--muted); }
 .sheet .panel .field, .sheet .panel select.field { width: 100%; margin: 0; }
