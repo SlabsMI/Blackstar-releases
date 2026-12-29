@@ -17,6 +17,14 @@ import {
   logPayload,
   envelope,
   requestFormError,
+  canonicalRequestStatus,
+  requestDisplayStatus,
+  requestChipKind,
+  requestItemTone,
+  requestCountSummary,
+  requestItemNote,
+  orderWarehouseNote,
+  isUpcoming,
   parseCerts,
   certsUnavailable,
   rankCertLeaderboard,
@@ -155,6 +163,39 @@ assert.equal(requestFormError("", "2026-12-20", 1, "2026-12-15"), "Choose a jobs
 assert.equal(requestFormError("Grand Vin", "2026-12-14", 1, "2026-12-15"), "Needed by must be today or a future date.");
 assert.equal(requestFormError("Grand Vin", "2026-12-20", 0, "2026-12-15"), "Add at least one item.");
 assert.equal(requestFormError("Grand Vin", "2026-12-20", 1, "2026-12-15"), null);
+
+const mixedOrder = {
+  id: "R-1100",
+  neededBy: "2026-12-30",
+  status: "Approved / Staged",
+  warehouseNote: "Out of stock",
+  items: [
+    { name: "Hammer Drill", qty: 1, status: "Approved / Staged", warehouseNote: "" },
+    { name: "Copper Pipe", qty: 4, status: "Approved / Staged", warehouseNote: "" },
+    { name: "Tapcons", qty: 2, status: "Denied", warehouseNote: "Out of stock" },
+  ],
+};
+assert.equal(canonicalRequestStatus("approved"), "Approved / Staged");
+assert.equal(canonicalRequestStatus("Fulfilled"), "Approved / Staged");
+assert.equal(requestDisplayStatus(mixedOrder), "Mixed");
+assert.equal(requestChipKind("Mixed"), "mixed");
+assert.equal(requestChipKind("Denied"), "bad");
+assert.equal(requestChipKind("Approved / Staged"), "good");
+assert.deepEqual(requestCountSummary(mixedOrder).map((part) => part.text), ["2 Approved", "1 Denied"]);
+assert.equal(requestItemTone("Denied"), "denied");
+assert.equal(requestItemTone("Approved / Staged"), "approved");
+assert.equal(requestItemTone("Pending"), "pending");
+assert.equal(requestItemTone("Cancelled"), "cancelled");
+assert.equal(requestItemNote(mixedOrder.items[2]), "Out of stock");
+assert.equal(orderWarehouseNote(mixedOrder), "");
+assert.equal(orderWarehouseNote({ warehouseNote: "Call the warehouse", items: mixedOrder.items }), "Call the warehouse");
+assert.equal(requestDisplayStatus({ status: "Denied", items: [{ status: "Denied" }, { status: "Denied" }] }), "Denied");
+assert.equal(requestChipKind(requestDisplayStatus({ items: [{ status: "Denied" }] })), "bad");
+const pendingMix = { items: [{ status: "Pending" }, { status: "Approved / Staged" }, { status: "Denied" }] };
+assert.equal(requestDisplayStatus(pendingMix), "Pending");
+assert.deepEqual(requestCountSummary(pendingMix).map((part) => part.text), ["1 Approved", "1 Denied", "1 Pending"]);
+assert.equal(isUpcoming(mixedOrder, "2026-12-29"), true);
+assert.equal(isUpcoming({ neededBy: "2026-12-30", items: [{ status: "Denied" }] }, "2026-12-29"), false);
 
 const certs = parseCerts({
   ok: true,

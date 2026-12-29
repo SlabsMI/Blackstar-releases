@@ -800,9 +800,90 @@ export function requestFormError(jobsite, neededBy, itemCount, today) {
   return null;
 }
 
+export function canonicalRequestStatus(raw) {
+  const text = String(raw || "").trim().toLowerCase();
+  if (text === "approved / staged" || text === "approved" || text === "staged" || text === "fulfilled" || text === "ready") {
+    return "Approved / Staged";
+  }
+  if (text === "picked up" || text === "delivered") return "Picked Up";
+  if (text === "denied") return "Denied";
+  if (text === "cancelled" || text === "canceled") return "Cancelled";
+  if (text === "mixed") return "Mixed";
+  return "Pending";
+}
+
+export function requestItemNote(item) {
+  return String(item?.warehouseNote || item?.managerNote || item?.notes || item?.reason || item?.denialNote || "").trim();
+}
+
+export function requestStatusCounts(request) {
+  const counts = { pending: 0, approved: 0, pickedUp: 0, denied: 0, cancelled: 0 };
+  (request?.items || []).forEach((item) => {
+    const status = canonicalRequestStatus(item?.status);
+    if (status === "Pending") counts.pending += 1;
+    else if (status === "Approved / Staged") counts.approved += 1;
+    else if (status === "Picked Up") counts.pickedUp += 1;
+    else if (status === "Denied") counts.denied += 1;
+    else counts.cancelled += 1;
+  });
+  return counts;
+}
+
+export function requestDisplayStatus(request) {
+  const items = request?.items || [];
+  if (!items.length) return canonicalRequestStatus(request?.status);
+  const counts = requestStatusCounts(request);
+  if (counts.pending) return "Pending";
+  const approvedLike = counts.approved + counts.pickedUp;
+  if (approvedLike && counts.denied) return "Mixed";
+  if (counts.denied && !approvedLike && !counts.cancelled) return "Denied";
+  if (counts.cancelled && !approvedLike && !counts.denied) return "Cancelled";
+  if (counts.pickedUp && !counts.approved && !counts.denied && !counts.cancelled) return "Picked Up";
+  if (approvedLike && !counts.denied) return counts.pickedUp && !counts.approved ? "Picked Up" : "Approved / Staged";
+  return canonicalRequestStatus(request?.status);
+}
+
+export function requestChipKind(status) {
+  const canon = canonicalRequestStatus(status);
+  if (status === "Mixed" || canon === "Mixed") return "mixed";
+  if (canon === "Denied") return "bad";
+  if (canon === "Approved / Staged" || canon === "Picked Up") return "good";
+  if (canon === "Cancelled") return "muted";
+  return "warn";
+}
+
+export function requestItemTone(status) {
+  const canon = canonicalRequestStatus(status);
+  if (canon === "Denied") return "denied";
+  if (canon === "Approved / Staged" || canon === "Picked Up") return "approved";
+  if (canon === "Cancelled") return "cancelled";
+  return "pending";
+}
+
+export function requestCountSummary(request) {
+  const counts = requestStatusCounts(request);
+  const groups = [counts.pending, counts.approved + counts.pickedUp, counts.denied, counts.cancelled].filter(Boolean);
+  if (groups.length < 2) return [];
+  const parts = [];
+  if (counts.approved) parts.push({ text: `${counts.approved} Approved`, kind: "good" });
+  if (counts.pickedUp) parts.push({ text: `${counts.pickedUp} Picked Up`, kind: "good" });
+  if (counts.denied) parts.push({ text: `${counts.denied} Denied`, kind: "bad" });
+  if (counts.pending) parts.push({ text: `${counts.pending} Pending`, kind: "warn" });
+  if (counts.cancelled) parts.push({ text: `${counts.cancelled} Cancelled`, kind: "muted" });
+  return parts;
+}
+
+export function orderWarehouseNote(request) {
+  const orderNote = String(request?.warehouseNote || "").trim();
+  if (!orderNote) return "";
+  const itemNotes = new Set((request?.items || []).map(requestItemNote).filter(Boolean));
+  return orderNote.split(/\n+/).map((line) => line.trim()).filter((line) => line && !itemNotes.has(line)).join("\n");
+}
+
 export function isUpcoming(request, today) {
   if (!request?.neededBy || request.neededBy < today) return false;
-  return request.status !== "Picked Up" && request.status !== "Denied";
+  const status = requestDisplayStatus(request);
+  return status !== "Picked Up" && status !== "Denied";
 }
 
 export { WEB_APP_URL, SEP, INVALID };

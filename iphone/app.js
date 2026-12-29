@@ -2,15 +2,16 @@ import {
   WEB_APP_URL, SEP, typedDigits, matchEmployee, signInError, parseSnapshot,
   visibleTools, statusLabel, isMine, isBroken, isWarehouse, showCheckedOut, displayJobsite, stockLabel, assignedUnit, jobsiteError,
   checkoutPayload, returnPayload, logPayload, envelope, todaySheetDate, localIsoDate, requestFormError,
-  isUpcoming, formatQuantity, parseCerts, certsUnavailable, parseLeaderboard, rankCertLeaderboard, crewHistoryStep, shouldApplyRefresh,
+  isUpcoming, requestDisplayStatus, requestChipKind, requestItemTone, requestCountSummary, requestItemNote, orderWarehouseNote, canonicalRequestStatus,
+  formatQuantity, parseCerts, certsUnavailable, parseLeaderboard, rankCertLeaderboard, crewHistoryStep, shouldApplyRefresh,
   writeActionsEnabled, canEditConsumableLog, canScanConsumableQr, pinStepFor, pinAction, sessionRole,
   batchCheckoutEligible, batchMineEligible, batchToolsMessage, batchConsumablesMessage, batchQuantitiesReady,
   holdMovedTooFar, HOLD_MS, normalizeTheme, editLogPayload, editLogError, logDateInput,
   matchConsumableQr, scanLogMode, scanLogAllowsReturn, scanLogJobsiteRequired, scanLogJobsiteValue,
   scanCameraSheet, addScanQueueItem, removeScanQueueItem, preserveScanBatch, scanBatchSheet, scanBatchError, scanBatchPayloads,
-} from "./logic.js?v=1.0.32";
+} from "./logic.js?v=1.0.33";
 
-const VERSION = "1.0.32";
+const VERSION = "1.0.33";
 const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "C", "0", "⌫"];
 const state = {
   screen: "signin",
@@ -510,7 +511,10 @@ function requestCards() {
   if (state.requestMode === "new") return html + requestForm();
   const upcoming = rows.filter((row) => isUpcoming(row, today));
   const past = rows.filter((row) => !isUpcoming(row, today));
-  const block = (title, list) => list.length ? `<div class="group">${title}</div>` + list.map((row) => `<article class="card" data-act="open-request" data-id="${esc(row.id)}" style="cursor:pointer"><div class="grow"><strong>${esc(row.jobsite)}</strong><small>${esc(row.id)} · ${esc(row.neededBy)} · ${(row.items || []).length} items<br>${esc((row.items || []).slice(0, 2).map((item) => item.name).join(", "))}</small></div>${chip(row.status || "Pending", row.status === "Denied" ? "bad" : row.status === "Picked Up" ? "good" : "warn")}</article>`).join("") : "";
+  const block = (title, list) => list.length ? `<div class="group">${title}</div>` + list.map((row) => {
+    const status = requestDisplayStatus(row);
+    return `<article class="card" data-act="open-request" data-id="${esc(row.id)}" style="cursor:pointer"><div class="grow"><strong>${esc(row.jobsite)}</strong><small>${esc(row.id)} · ${esc(row.neededBy)} · ${(row.items || []).length} items<br>${esc((row.items || []).slice(0, 2).map((item) => item.name).join(", "))}</small>${requestCountHtml(row)}</div>${chip(status, requestChipKind(status))}</article>`;
+  }).join("") : "";
   html += block("UPCOMING", upcoming) + block("PAST", past);
   if (state.requestsError) html += `<p class="danger" style="padding:0 16px">${esc(state.requestsError)}</p>`;
   if (!rows.length) html += `<p class="muted" style="padding:0 16px">No requests yet.</p>`;
@@ -537,19 +541,33 @@ function requestForm() {
   </div>`;
 }
 
+function requestCountHtml(request) {
+  const parts = requestCountSummary(request);
+  if (!parts.length) return "";
+  return `<small class="req-counts">${parts.map((part, index) => `${index ? `<span class="req-dot">·</span>` : ""}<span class="${part.kind}">${esc(part.text)}</span>`).join("")}</small>`;
+}
+
 function requestDetail(id) {
   const row = (state.requests || []).find((item) => item.id === id);
   if (!row) return `<p class="muted" style="padding:16px">Request not found.</p>`;
-  const pending = (row.items || []).every((item) => (item.status || "Pending") === "Pending");
+  const pending = (row.items || []).every((item) => canonicalRequestStatus(item.status) === "Pending");
+  const status = requestDisplayStatus(row);
+  const leftoverNote = orderWarehouseNote(row);
   return `<div class="screen">
     <button class="textbtn" data-act="close-request">Back</button>
-    <h1>${esc(row.jobsite)} ${chip(row.status || "Pending", "warn")}</h1>
+    <h1>${esc(row.jobsite)} ${chip(status, requestChipKind(status))}</h1>
+    ${requestCountHtml(row)}
     <p>Needed by ${esc(row.neededBy)}</p>
     <p>${row.method === "Delivery" ? "Deliver to jobsite" : "Pickup at warehouse"}</p>
     <p class="muted">Requested by ${esc(row.foremanName || state.session.name)} · ${esc(row.id)}</p>
-    ${(row.items || []).map((item) => `<article class="card"><div class="grow"><strong>${esc(item.name)}</strong><small>Qty ${esc(item.qty)} · ${esc(item.status || "Pending")}</small></div></article>`).join("")}
+    ${(row.items || []).map((item) => {
+      const itemStatus = canonicalRequestStatus(item.status);
+      const tone = requestItemTone(item.status);
+      const note = requestItemNote(item);
+      return `<article class="card request-item ${tone}"><div class="grow"><strong>${esc(item.name)}</strong><small>Qty ${esc(item.qty)}</small>${note ? `<small class="item-note">${esc(note)}</small>` : ""}</div>${chip(itemStatus, requestChipKind(itemStatus))}</article>`;
+    }).join("")}
     <p><strong>Your notes</strong><br>${esc(row.notes || "None")}</p>
-    <p><strong>Warehouse note</strong><br>${esc(row.warehouseNote || "None")}</p>
+    ${leftoverNote ? `<p><strong>Warehouse note</strong><br>${esc(leftoverNote)}</p>` : ""}
     ${pending ? `<button class="primary" data-act="cancel-request" data-id="${esc(row.id)}" ${state.busy ? "disabled" : ""}>${state.busy ? "Saving…" : "Cancel Request"}</button>` : ""}
   </div>`;
 }
