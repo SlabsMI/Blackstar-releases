@@ -2,16 +2,16 @@ import {
   WEB_APP_URL, SEP, typedDigits, matchEmployee, signInError, parseSnapshot,
   visibleTools, statusLabel, isMine, isBroken, isWarehouse, showCheckedOut, displayJobsite, stockLabel, assignedUnit, jobsiteError,
   checkoutPayload, returnPayload, logPayload, envelope, todaySheetDate, localIsoDate, requestFormError,
-  isUpcoming, requestDisplayStatus, requestChipKind, requestItemTone, requestCountSummary, requestItemNote, orderWarehouseNote, canonicalRequestStatus,
+  visibleForemanRequests, requestDisplayStatus, requestChipKind, requestItemTone, requestCountSummary, requestItemNote, orderWarehouseNote, canonicalRequestStatus,
   formatQuantity, parseCerts, certsUnavailable, parseLeaderboard, rankCertLeaderboard, crewHistoryStep, shouldApplyRefresh,
   writeActionsEnabled, canEditConsumableLog, canScanConsumableQr, pinStepFor, pinAction, sessionRole,
   batchCheckoutEligible, batchMineEligible, batchToolsMessage, batchConsumablesMessage, batchQuantitiesReady,
   holdMovedTooFar, HOLD_MS, normalizeTheme, editLogPayload, editLogError, logDateInput,
   matchConsumableQr, scanLogMode, scanLogAllowsReturn, scanLogJobsiteRequired, scanLogJobsiteValue,
   scanCameraSheet, addScanQueueItem, removeScanQueueItem, preserveScanBatch, scanBatchSheet, scanBatchError, scanBatchPayloads,
-} from "./logic.js?v=1.0.33";
+} from "./logic.js?v=1.0.34";
 
-const VERSION = "1.0.33";
+const VERSION = "1.0.34";
 const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "C", "0", "⌫"];
 const state = {
   screen: "signin",
@@ -509,13 +509,13 @@ function requestCards() {
   </div>`;
   if (state.openRequest) return html + requestDetail(state.openRequest);
   if (state.requestMode === "new") return html + requestForm();
-  const upcoming = rows.filter((row) => isUpcoming(row, today));
-  const past = rows.filter((row) => !isUpcoming(row, today));
+  const visible = visibleForemanRequests(rows, today);
   const block = (title, list) => list.length ? `<div class="group">${title}</div>` + list.map((row) => {
     const status = requestDisplayStatus(row);
     return `<article class="card" data-act="open-request" data-id="${esc(row.id)}" style="cursor:pointer"><div class="grow"><strong>${esc(row.jobsite)}</strong><small>${esc(row.id)} · ${esc(row.neededBy)} · ${(row.items || []).length} items<br>${esc((row.items || []).slice(0, 2).map((item) => item.name).join(", "))}</small>${requestCountHtml(row)}</div>${chip(status, requestChipKind(status))}</article>`;
   }).join("") : "";
-  html += block("UPCOMING", upcoming) + block("PAST", past);
+  html += block("UPCOMING", visible.upcoming) + block("PAST", visible.past);
+  if (visible.showPastHint) html += `<p class="muted past-hint">Showing past requests from the last 30 days</p>`;
   if (state.requestsError) html += `<p class="danger" style="padding:0 16px">${esc(state.requestsError)}</p>`;
   if (!rows.length) html += `<p class="muted" style="padding:0 16px">No requests yet.</p>`;
   return html;

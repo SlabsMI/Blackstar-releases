@@ -25,6 +25,9 @@ import {
   requestItemNote,
   orderWarehouseNote,
   isUpcoming,
+  requestVisibilityDate,
+  isForemanRequestVisible,
+  visibleForemanRequests,
   parseCerts,
   certsUnavailable,
   rankCertLeaderboard,
@@ -196,6 +199,28 @@ assert.equal(requestDisplayStatus(pendingMix), "Pending");
 assert.deepEqual(requestCountSummary(pendingMix).map((part) => part.text), ["1 Approved", "1 Denied", "1 Pending"]);
 assert.equal(isUpcoming(mixedOrder, "2026-12-29"), true);
 assert.equal(isUpcoming({ neededBy: "2026-12-30", items: [{ status: "Denied" }] }, "2026-12-29"), false);
+
+const today = "2026-12-29";
+const upcomingReq = { neededBy: "2026-12-30", items: [{ status: "Approved / Staged" }] };
+const todayReq = { neededBy: "2026-12-29", items: [{ status: "Pending" }] };
+const past30 = { neededBy: "2026-11-29", items: [{ status: "Denied" }] };
+const past31 = { neededBy: "2026-11-28", items: [{ status: "Picked Up" }] };
+const pastPending = { neededBy: "2026-10-01", items: [{ status: "Pending" }, { status: "Denied" }] };
+assert.equal(isForemanRequestVisible(upcomingReq, today), true);
+assert.equal(isForemanRequestVisible(todayReq, today), true);
+assert.equal(isForemanRequestVisible(past30, today), true);
+assert.equal(isForemanRequestVisible(past31, today), false);
+assert.equal(isForemanRequestVisible(pastPending, today), true);
+assert.equal(requestVisibilityDate({ neededBy: "not-a-date", updatedAt: "2026-11-29T15:04:00" }), "2026-11-29");
+assert.equal(requestVisibilityDate({ neededBy: "", createdAt: "2026-11-28" }), "2026-11-28");
+assert.equal(isForemanRequestVisible({ neededBy: "bogus", updatedAt: "2026-11-29T08:00:00", items: [{ status: "Denied" }] }, today), true);
+assert.equal(isForemanRequestVisible({ neededBy: "13/40/2026", createdAt: "2026-11-28T08:00:00", items: [{ status: "Cancelled" }] }, today), false);
+assert.equal(isForemanRequestVisible({ neededBy: "", items: [{ status: "Denied" }] }, today), true);
+const visible = visibleForemanRequests([upcomingReq, past30, past31, pastPending], today);
+assert.equal(visible.upcoming.length, 1);
+assert.equal(visible.past.length, 2);
+assert.equal(visible.hiddenPastCount, 1);
+assert.equal(visible.showPastHint, true);
 
 const certs = parseCerts({
   ok: true,
