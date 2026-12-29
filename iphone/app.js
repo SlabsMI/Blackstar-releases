@@ -4,14 +4,14 @@ import {
   checkoutPayload, returnPayload, logPayload, envelope, todaySheetDate, localIsoDate, requestFormError,
   visibleForemanRequests, requestDisplayStatus, requestChipKind, requestItemTone, requestCountSummary, requestItemNote, orderWarehouseNote, canonicalRequestStatus,
   formatQuantity, parseCerts, certsUnavailable, parseLeaderboard, rankCertLeaderboard, crewHistoryStep, shouldApplyRefresh,
-  writeActionsEnabled, canEditConsumableLog, canScanConsumableQr, pinStepFor, pinAction, sessionRole,
+  writeActionsEnabled, canEditConsumableLog, canSeeFullConsumableLog, visibleConsumableLog, canScanConsumableQr, pinStepFor, pinAction, sessionRole,
   batchCheckoutEligible, batchMineEligible, batchToolsMessage, batchConsumablesMessage, batchQuantitiesReady,
   holdMovedTooFar, HOLD_MS, normalizeTheme, editLogPayload, editLogError, logDateInput,
   matchConsumableQr, resolveConsumableScan, consumableSizeLabel, scanLogMode, scanLogAllowsReturn, scanLogJobsiteRequired, scanLogJobsiteValue,
   scanCameraSheet, addScanQueueItem, removeScanQueueItem, preserveScanBatch, scanBatchSheet, scanBatchError, scanBatchPayloads,
-} from "./logic.js?v=1.0.36";
+} from "./logic.js?v=1.0.37";
 
-const VERSION = "1.0.36";
+const VERSION = "1.0.37";
 const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "C", "0", "⌫"];
 const state = {
   screen: "signin",
@@ -351,10 +351,16 @@ function consumableCards() {
 
 function consumableLogCards() {
   const canEdit = canEditConsumableLog(state.session);
-  const q = state.query.toLowerCase();
-  const rows = (state.snapshot?.consumablesLog || []).filter((row) => !q || `${row.date} ${row.item} ${row.jobsite} ${row.employee} ${row.direction} ${row.notes}`.toLowerCase().includes(q));
+  const rows = visibleConsumableLog(state.snapshot?.consumablesLog || [], state.session, state.query);
   let html = `<input class="search" data-query="consumables" placeholder="Search the log" value="${esc(state.query)}">`;
-  if (!rows.length) html += `<p class="muted" style="padding:0 16px">No log entries.</p>`;
+  if (!rows.length) {
+    const empty = state.query.trim()
+      ? "No matching log entries."
+      : canSeeFullConsumableLog(state.session)
+        ? "No log entries."
+        : "No consumables logged by you yet.";
+    html += `<p class="muted" style="padding:0 16px">${empty}</p>`;
+  }
   for (const row of rows) {
     const qty = row.unit ? `${row.qty} ${row.unit}` : row.qty;
     html += `<article class="card log-card">

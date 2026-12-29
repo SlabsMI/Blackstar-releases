@@ -133,6 +133,43 @@ export function writeActionsEnabled(session) {
   return canChangeStock(session) && !!session?.token;
 }
 
+export function canSeeFullConsumableLog(session) {
+  return session?.role === "manager" || session?.isManager === true;
+}
+
+function personKey(value) {
+  return String(value || "").trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+function employeeNumberKey(value) {
+  const digits = String(value || "").replace(/\D/g, "");
+  if (!digits) return "";
+  return digits.replace(/^0+/, "") || "0";
+}
+
+export function logEmployeeMatches(rowEmployee, session) {
+  if (!session) return false;
+  const raw = String(rowEmployee || "").trim();
+  if (!raw) return false;
+  const key = personKey(raw);
+  const name = personKey(session.name);
+  const parts = key.split(/\s*[·|#(),/]\s*|\s+-\s+/).map(personKey).filter(Boolean);
+  if (name && (key === name || parts.includes(name))) return true;
+  const sessionNumber = employeeNumberKey(session.number);
+  if (!sessionNumber) return false;
+  const tokens = raw.split(/[^0-9]+/).filter(Boolean);
+  if (tokens.some((token) => employeeNumberKey(token) === sessionNumber)) return true;
+  return employeeNumberKey(raw) === sessionNumber && !/[a-z]/i.test(raw);
+}
+
+export function visibleConsumableLog(rows, session, query) {
+  const source = rows || [];
+  const scoped = canSeeFullConsumableLog(session) ? source : source.filter((row) => logEmployeeMatches(row.employee, session));
+  const needle = String(query || "").trim().toLowerCase();
+  if (!needle) return scoped;
+  return scoped.filter((row) => `${row.date} ${row.item} ${row.jobsite} ${row.employee} ${row.direction} ${row.notes}`.toLowerCase().includes(needle));
+}
+
 export function canEditConsumableLog(session) {
   if (!session?.token) return false;
   const manager = session.isManager === true || session.role === "manager";

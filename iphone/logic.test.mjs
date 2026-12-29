@@ -35,6 +35,9 @@ import {
   shouldApplyRefresh,
   writeActionsEnabled,
   canEditConsumableLog,
+  canSeeFullConsumableLog,
+  logEmployeeMatches,
+  visibleConsumableLog,
   canScanConsumableQr,
   parseConsumableQr,
   matchConsumableQr,
@@ -586,5 +589,29 @@ assert.equal(managerBatchOut[0].direction, "Out");
 assert.equal(managerBatchOut[0].jobsite, "Quincy St");
 assert.equal(emptyScanBatch().items.length, 0);
 assert.equal(emptyScanBatch().mode, "in");
+
+const andySession = { name: "Andy Kreps", number: "001", role: "foreman", isManager: false };
+const managerLogSession = { name: "Cameron Mouland", number: "003", role: "manager", isManager: true };
+assert.equal(canSeeFullConsumableLog(managerLogSession), true);
+assert.equal(canSeeFullConsumableLog(andySession), false);
+assert.equal(logEmployeeMatches("Andy Kreps", andySession), true);
+assert.equal(logEmployeeMatches("  andy   kreps ", andySession), true);
+assert.equal(logEmployeeMatches("ANDY KREPS", andySession), true);
+assert.equal(logEmployeeMatches("001", andySession), true);
+assert.equal(logEmployeeMatches("#001", andySession), true);
+assert.equal(logEmployeeMatches("1", andySession), true);
+assert.equal(logEmployeeMatches("Andy Kreps · #001", andySession), true);
+assert.equal(logEmployeeMatches("Cameron Mouland", andySession), false);
+assert.equal(logEmployeeMatches("003", andySession), false);
+const employeeLogRows = [
+  { item: "Tapcons", employee: "Andy Kreps", jobsite: "Quincy St", direction: "Out", notes: "Frames", date: "12/29/2026" },
+  { item: "Nails", employee: "Cameron Mouland", jobsite: "", direction: "Received", notes: "", date: "12/28/2026" },
+  { item: "Screws", employee: "#001", jobsite: "House Framing", direction: "Out", notes: "", date: "12/27/2026" },
+];
+assert.equal(visibleConsumableLog(employeeLogRows, managerLogSession, "").length, 3);
+assert.deepEqual(visibleConsumableLog(employeeLogRows, andySession, "").map((row) => row.item), ["Tapcons", "Screws"]);
+assert.deepEqual(visibleConsumableLog(employeeLogRows, andySession, "tapcons").map((row) => row.item), ["Tapcons"]);
+assert.equal(visibleConsumableLog(employeeLogRows, andySession, "nails").length, 0);
+assert.equal(visibleConsumableLog(employeeLogRows, andySession, "cameron").length, 0);
 
 console.log("web logic tests passed");
