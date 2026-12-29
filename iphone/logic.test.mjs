@@ -38,6 +38,13 @@ import {
   canScanConsumableQr,
   parseConsumableQr,
   matchConsumableQr,
+  parseConsumableGroupQr,
+  findConsumableQrGroup,
+  matchConsumableGroupMembers,
+  resolveConsumableScan,
+  consumableSizeLabel,
+  CONSUMABLE_QR_GROUPS,
+  CONSUMABLE_QR_GROUP_EMPTY,
   scanLogSheet,
   scanLogError,
   scanLogPayload,
@@ -371,6 +378,35 @@ assert.equal(matchConsumableQr(inventory, "BLACKSTAR:CONSUMABLE:Unknown Item").e
 assert.equal(matchConsumableQr(inventory, "Missing Screws").error, "Item not found in Consumables Inventory");
 assert.equal(matchConsumableQr(inventory, "").error, CONSUMABLE_QR_NOT_FOUND);
 assert.equal(matchConsumableQr(inventory, "BLACKSTAR:TOOL:Tapcons").ok, false);
+assert.equal(CONSUMABLE_QR_GROUPS.length, 17);
+assert.equal(findConsumableQrGroup("Jig Saw Blades").members.length, 6);
+assert.equal(findConsumableQrGroup("Wood Jig Saw Blades"), null);
+assert.equal(findConsumableQrGroup("Metal Jig Saw Blades"), null);
+assert.equal(parseConsumableGroupQr('  BLACKSTAR:CONSUMABLE-GROUP:18ga Nails  '), "18ga Nails");
+assert.equal(parseConsumableGroupQr("blackstar:consumable-group:  Jig Saw Blades "), "Jig Saw Blades");
+assert.equal(parseConsumableGroupQr('BLACKSTAR:CONSUMABLE:1 1/4" Construction Screws'), "");
+assert.equal(parseConsumableQr("BLACKSTAR:CONSUMABLE-GROUP:18ga Nails"), "BLACKSTAR:CONSUMABLE-GROUP:18ga Nails");
+const nailInventory = [
+  { sheetRow: 21, name: '3/4" 18ga Nails', unit: "box", onHand: "3 boxes" },
+  { sheetRow: 22, name: '1 1/4" 18ga Nails', unit: "box", onHand: "5 boxes" },
+  { sheetRow: 23, name: '2" 18ga Nails', unit: "box", onHand: "1 box" },
+  { sheetRow: 24, name: "Clean For Wood Jig Saw Blades", unit: "each", onHand: "8" },
+  { sheetRow: 25, name: "Thin Metal Jig Saw Blades", unit: "each", onHand: "4" },
+];
+const nailsGroup = resolveConsumableScan(nailInventory, "BLACKSTAR:CONSUMABLE-GROUP:18ga Nails");
+assert.equal(nailsGroup.ok, true);
+assert.equal(nailsGroup.kind, "group");
+assert.deepEqual(nailsGroup.members.map((item) => item.name), ['3/4" 18ga Nails', '1 1/4" 18ga Nails', '2" 18ga Nails']);
+assert.equal(nailsGroup.members.some((item) => item.name === '1 1/2" 18ga Nails'), false);
+assert.equal(consumableSizeLabel('1 1/4" 18ga Nails', "18ga Nails"), '1 1/4"');
+assert.equal(consumableSizeLabel("Clean For Wood Jig Saw Blades", "Jig Saw Blades"), "Clean For Wood");
+const jigGroup = resolveConsumableScan(nailInventory, "blackstar:consumable-group:jig saw blades");
+assert.equal(jigGroup.members.length, 2);
+assert.equal(resolveConsumableScan(nailInventory, "BLACKSTAR:CONSUMABLE-GROUP:Ramset Nails").error, CONSUMABLE_QR_GROUP_EMPTY);
+assert.equal(resolveConsumableScan(nailInventory, "BLACKSTAR:CONSUMABLE-GROUP:Unknown Family").ok, false);
+assert.equal(resolveConsumableScan(inventory, 'BLACKSTAR:CONSUMABLE:1 1/4" Construction Screws').kind, "item");
+assert.equal(resolveConsumableScan(inventory, '1 1/4" Construction Screws').item.name, '1 1/4" Construction Screws');
+assert.equal(matchConsumableGroupMembers(nailInventory, findConsumableQrGroup("18ga Nails")).length, 3);
 
 assert.equal(canScanConsumableQr({ role: "manager", isManager: true, token: "manager-session" }), true);
 assert.equal(canScanConsumableQr({ role: "foreman", isForeman: true, token: "foreman-session" }), true);
