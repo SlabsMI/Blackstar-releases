@@ -129,6 +129,22 @@ html[data-theme="dark"] .nav button.on .badge { color: #0b0f17; background: #f8f
 .chip.warn { background: var(--warn-bg); color: var(--warn); }
 .chip.bad { background: var(--danger-bg); color: var(--danger); }
 .chip.stock { background: var(--stock); border: 1px solid var(--line); color: var(--strong); }
+.chip.mixed { background: var(--warn-bg); color: var(--gold-title); border: 1px solid var(--gold); }
+.chip.muted { background: var(--stock); color: var(--muted); border: 1px solid var(--line); }
+.req-counts { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; font-weight: 800; }
+.req-counts .good { color: var(--good); }
+.req-counts .bad { color: var(--danger); }
+.req-counts .warn { color: var(--warn); }
+.req-counts .muted { color: var(--muted); }
+.req-dot { color: var(--muted); font-weight: 700; }
+.screen > .req-counts { margin: 0 0 8px; }
+.card.request-item { align-items: flex-start; }
+.card.request-item.approved { border-left-color: var(--good); }
+.card.request-item.denied { border-left-color: var(--danger); background: var(--danger-bg); }
+.card.request-item.pending { border-left-color: var(--gold); }
+.card.request-item.cancelled { border-left-color: var(--muted); }
+.card.request-item .item-note { margin-top: 4px; color: var(--ink); }
+.card.request-item.denied .item-note { color: var(--danger); font-weight: 700; }
 .group { margin: 8px 16px 4px; color: var(--gold-title); font-size: 13px; font-weight: 800; letter-spacing: 1px; text-transform: uppercase; }
 .sheet {
   position: fixed; inset: 0; background: rgba(15, 23, 42, 0.35); display: flex; align-items: flex-end; z-index: 5;
