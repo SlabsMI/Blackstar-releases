@@ -44,6 +44,7 @@ import {
   resolveConsumableScan,
   consumableSizeLabel,
   CONSUMABLE_QR_GROUPS,
+  CONSUMABLE_QR_GROUP_ALIASES,
   CONSUMABLE_QR_GROUP_EMPTY,
   scanLogSheet,
   scanLogError,
@@ -378,7 +379,15 @@ assert.equal(matchConsumableQr(inventory, "BLACKSTAR:CONSUMABLE:Unknown Item").e
 assert.equal(matchConsumableQr(inventory, "Missing Screws").error, "Item not found in Consumables Inventory");
 assert.equal(matchConsumableQr(inventory, "").error, CONSUMABLE_QR_NOT_FOUND);
 assert.equal(matchConsumableQr(inventory, "BLACKSTAR:TOOL:Tapcons").ok, false);
-assert.equal(CONSUMABLE_QR_GROUPS.length, 17);
+assert.equal(CONSUMABLE_QR_GROUPS.length, 16);
+assert.equal(CONSUMABLE_QR_GROUPS.some((group) => group.name === "Galvanized Framing Nails"), false);
+assert.equal(CONSUMABLE_QR_GROUPS.some((group) => group.name === "Self-Drilling Screws"), false);
+assert.equal(CONSUMABLE_QR_GROUP_ALIASES.length, 2);
+assert.deepEqual(findConsumableQrGroup("Framing Nails").members, ["2 3/8\" Framing Nails", "3\" Framing Nails", "2\" Framing Nails, Galvanized", "2 3/8\" Framing Nails, Galvanized", "3\" Framing Nails, Galvanized"]);
+assert.equal(findConsumableQrGroup("Ramset Nails").members.includes('3/4" TrakFast Pin Nails'), true);
+assert.deepEqual(findConsumableQrGroup("Kick Plate Screws").members, ["Kick Plate Wood Screws", "Kick Plate Metal Screws (#6-20x1/2)"]);
+assert.deepEqual(findConsumableQrGroup("Galvanized Framing Nails").members, ["2\" Framing Nails, Galvanized", "2 3/8\" Framing Nails, Galvanized", "3\" Framing Nails, Galvanized"]);
+assert.deepEqual(findConsumableQrGroup("Self-Drilling Screws").members, ["1 1/4\" Self-Drilling Screws", "1 5/8\" Self-Drilling Screws", "1 7/8\" Self-Drilling Screws"]);
 assert.equal(findConsumableQrGroup("Jig Saw Blades").members.length, 6);
 assert.equal(findConsumableQrGroup("Wood Jig Saw Blades"), null);
 assert.equal(findConsumableQrGroup("Metal Jig Saw Blades"), null);
@@ -407,6 +416,21 @@ assert.equal(resolveConsumableScan(nailInventory, "BLACKSTAR:CONSUMABLE-GROUP:Un
 assert.equal(resolveConsumableScan(inventory, 'BLACKSTAR:CONSUMABLE:1 1/4" Construction Screws').kind, "item");
 assert.equal(resolveConsumableScan(inventory, '1 1/4" Construction Screws').item.name, '1 1/4" Construction Screws');
 assert.equal(matchConsumableGroupMembers(nailInventory, findConsumableQrGroup("18ga Nails")).length, 3);
+const regroupedInventory = [
+  { sheetRow: 31, name: '2 3/8" Framing Nails', unit: "box", onHand: "2 boxes" },
+  { sheetRow: 32, name: '2" Framing Nails, Galvanized', unit: "box", onHand: "1 box" },
+  { sheetRow: 33, name: '3/4" TrakFast Pin Nails', unit: "box", onHand: "4 boxes" },
+  { sheetRow: 34, name: "Kick Plate Wood Screws", unit: "box", onHand: "3 boxes" },
+  { sheetRow: 35, name: "Kick Plate Metal Screws (#6-20x1/2)", unit: "box", onHand: "2 boxes" },
+  { sheetRow: 36, name: '1 1/4" Self-Drilling Screws', unit: "box", onHand: "6 boxes" },
+  { sheetRow: 37, name: '1 5/8" Self-Drilling Screws', unit: "box", onHand: "5 boxes" },
+];
+assert.deepEqual(resolveConsumableScan(regroupedInventory, "BLACKSTAR:CONSUMABLE-GROUP:Framing Nails").members.map((item) => item.name), ['2 3/8" Framing Nails', '2" Framing Nails, Galvanized']);
+assert.deepEqual(resolveConsumableScan(regroupedInventory, "BLACKSTAR:CONSUMABLE-GROUP:Ramset Nails").members.map((item) => item.name), ['3/4" TrakFast Pin Nails']);
+assert.deepEqual(resolveConsumableScan(regroupedInventory, "BLACKSTAR:CONSUMABLE-GROUP:Kick Plate Screws").members.map((item) => item.name), ["Kick Plate Wood Screws", "Kick Plate Metal Screws (#6-20x1/2)"]);
+assert.deepEqual(resolveConsumableScan(regroupedInventory, "BLACKSTAR:CONSUMABLE-GROUP:Galvanized Framing Nails").members.map((item) => item.name), ['2" Framing Nails, Galvanized']);
+assert.deepEqual(resolveConsumableScan(regroupedInventory, "BLACKSTAR:CONSUMABLE-GROUP:Self-Drilling Screws").members.map((item) => item.name), ['1 1/4" Self-Drilling Screws', '1 5/8" Self-Drilling Screws']);
+assert.equal(resolveConsumableScan(regroupedInventory, 'BLACKSTAR:CONSUMABLE:1 1/4" Self-Drilling Screws').item.name, '1 1/4" Self-Drilling Screws');
 
 assert.equal(canScanConsumableQr({ role: "manager", isManager: true, token: "manager-session" }), true);
 assert.equal(canScanConsumableQr({ role: "foreman", isForeman: true, token: "foreman-session" }), true);

@@ -171,19 +171,23 @@ export const CONSUMABLE_QR_GROUPS = [
   { name: "15ga Nails", members: ["1 1/4\" 15ga Nails", "1 1/2\" 15ga Nails", "2\" 15ga Nails", "2 1/2\" 15ga Nails"] },
   { name: "16ga Nails", members: ["1 1/2\" 16ga Nails", "2\" 16ga Nails", "2 1/2\" 16ga Nails"] },
   { name: "23ga Nails", members: ["1/2\" 23ga Nails", "3/4\" 23ga Nails", "1\" 23ga Nails", "1 1/4\" 23ga Nails"] },
-  { name: "Framing Nails", members: ["2 3/8\" Framing Nails", "3\" Framing Nails"] },
-  { name: "Galvanized Framing Nails", members: ["2\" Framing Nails, Galvanized", "2 3/8\" Framing Nails, Galvanized", "3\" Framing Nails, Galvanized"] },
+  { name: "Framing Nails", members: ["2 3/8\" Framing Nails", "3\" Framing Nails", "2\" Framing Nails, Galvanized", "2 3/8\" Framing Nails, Galvanized", "3\" Framing Nails, Galvanized"] },
   { name: "Positive Placement Nails", members: ["1 1/2\" Positive Placement Nails", "2 1/2\" Positive Placement Nails"] },
-  { name: "Ramset Nails", members: ["1/2\" Ramset Nails", "1 1/4\" Ramset Nails", "1 7/8\" Ramset Nails", "2 1/2\" Ramset Nails"] },
+  { name: "Ramset Nails", members: ["1/2\" Ramset Nails", "1 1/4\" Ramset Nails", "1 7/8\" Ramset Nails", "2 1/2\" Ramset Nails", "3/4\" TrakFast Pin Nails"] },
   { name: "Cabinet Screws", members: ["2 1/2\" Cabinet Screws", "3 1/8\" Cabinet Screws"] },
   { name: "Structural GRK", members: ["1 1/2\" Structural GRK", "2 1/2\" Structural GRK"] },
   { name: "Self-Drilling Panheads", members: ["1/2\" Self-Drilling Panheads", "1 1/4\" Self-Drilling Panheads"] },
-  { name: "Self-Drilling Screws", members: ["1 1/4\" Self-Drilling Screws", "1 5/8\" Self-Drilling Screws", "1 7/8\" Self-Drilling Screws"] },
   { name: "Tek Screws", members: ["1 1/2\" Tek Screws", "1 5/8\" Tek Screws", "2 3/4\" Tek Screws"] },
   { name: "Trim Screws", members: ["1 1/2\" Trim Screws", "2\" Trim Screws", "2 1/2\" Trim Screws"] },
   { name: "Tapcons", members: ["1/4 x 1 3/4\" Tapcons", "1/4 x 2 1/4\" Tapcons", "1/4 x 2 3/4\" Tapcons", "1/4 x 3 1/4\" Tapcons"] },
+  { name: "Kick Plate Screws", members: ["Kick Plate Wood Screws", "Kick Plate Metal Screws (#6-20x1/2)"] },
   { name: "Circular Saw Blades", members: ["6 1/2\" 24T Saw Blade", "7 1/4\" 24T Saw Blade", "8 1/4\" 40T Saw Blade", "8 1/4\" 60T Saw Blade", "10\" 40T Saw Blade", "10\" 60T Saw Blade", "10\" 80T Saw Blade", "10\" 100T Saw Blade", "12\" 40T Saw Blade", "12\" 44T Saw Blade", "12\" 60T Saw Blade", "12\" 80T Saw Blade", "12\" 100T Saw Blade"] },
   { name: "Jig Saw Blades", members: ["Clean For Wood Jig Saw Blades", "Speed For Wood Jig Saw Blades", "Basic For Wood Jig Saw Blades", "Downward Cut For Wood Jig Saw Blades", "Thin Metal Jig Saw Blades", "Medium Metal Jig Saw Blades"] },
+];
+
+export const CONSUMABLE_QR_GROUP_ALIASES = [
+  { name: "Galvanized Framing Nails", members: ["2\" Framing Nails, Galvanized", "2 3/8\" Framing Nails, Galvanized", "3\" Framing Nails, Galvanized"] },
+  { name: "Self-Drilling Screws", members: ["1 1/4\" Self-Drilling Screws", "1 5/8\" Self-Drilling Screws", "1 7/8\" Self-Drilling Screws"] },
 ];
 
 export function parseConsumableGroupQr(raw) {
@@ -196,7 +200,9 @@ export function parseConsumableGroupQr(raw) {
 export function findConsumableQrGroup(name) {
   const needle = String(name || "").trim().toLowerCase();
   if (!needle) return null;
-  return CONSUMABLE_QR_GROUPS.find((group) => group.name.toLowerCase() === needle) || null;
+  return CONSUMABLE_QR_GROUPS.find((group) => group.name.toLowerCase() === needle)
+    || CONSUMABLE_QR_GROUP_ALIASES.find((group) => group.name.toLowerCase() === needle)
+    || null;
 }
 
 export function consumableSizeLabel(itemName, familyName) {
