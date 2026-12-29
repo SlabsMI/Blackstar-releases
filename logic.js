@@ -886,4 +886,63 @@ export function isUpcoming(request, today) {
   return status !== "Picked Up" && status !== "Denied";
 }
 
+export function isoDateOnly(raw) {
+  const text = String(raw || "").trim();
+  const match = text.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!match) return "";
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const date = new Date(year, month - 1, day);
+  if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) return "";
+  return `${match[1]}-${match[2]}-${match[3]}`;
+}
+
+export function requestVisibilityDate(request) {
+  const needed = String(request?.neededBy || "").trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(needed) && isoDateOnly(needed)) return needed;
+  return isoDateOnly(request?.updatedAt)
+    || isoDateOnly(request?.createdAt)
+    || isoDateOnly(request?.statusUpdatedAt)
+    || isoDateOnly(request?.submittedAt)
+    || "";
+}
+
+export function daysBeforeToday(dateIso, today) {
+  const start = isoDateOnly(dateIso);
+  const end = isoDateOnly(today);
+  if (!start || !end) return null;
+  const from = new Date(Number(start.slice(0, 4)), Number(start.slice(5, 7)) - 1, Number(start.slice(8, 10)));
+  const to = new Date(Number(end.slice(0, 4)), Number(end.slice(5, 7)) - 1, Number(end.slice(8, 10)));
+  return Math.round((to - from) / 86400000);
+}
+
+export function requestHasPendingItem(request) {
+  const items = request?.items || [];
+  if (!items.length) return canonicalRequestStatus(request?.status) === "Pending";
+  return items.some((item) => canonicalRequestStatus(item?.status) === "Pending");
+}
+
+export function isForemanRequestVisible(request, today) {
+  if (isUpcoming(request, today) || requestHasPendingItem(request)) return true;
+  const date = requestVisibilityDate(request);
+  if (!date) return true;
+  const age = daysBeforeToday(date, today);
+  if (age == null) return true;
+  return age <= 30;
+}
+
+export function visibleForemanRequests(requests, today) {
+  const rows = requests || [];
+  const upcoming = rows.filter((row) => isUpcoming(row, today));
+  const pastAll = rows.filter((row) => !isUpcoming(row, today));
+  const past = pastAll.filter((row) => isForemanRequestVisible(row, today));
+  return {
+    upcoming,
+    past,
+    hiddenPastCount: pastAll.length - past.length,
+    showPastHint: past.length > 0 || pastAll.length > past.length,
+  };
+}
+
 export { WEB_APP_URL, SEP, INVALID };
