@@ -145,7 +145,9 @@ export function canScanConsumableQr(session) {
 }
 
 export const CONSUMABLE_QR_PREFIX = "BLACKSTAR:CONSUMABLE:";
+export const CONSUMABLE_QR_GROUP_PREFIX = "BLACKSTAR:CONSUMABLE-GROUP:";
 export const CONSUMABLE_QR_NOT_FOUND = "Item not found in Consumables Inventory";
+export const CONSUMABLE_QR_GROUP_EMPTY = "No matching sizes in Consumables Inventory";
 
 export function parseConsumableQr(raw) {
   const text = String(raw || "").trim();
@@ -162,6 +164,72 @@ export function matchConsumableQr(items, raw) {
   const item = (items || []).find((row) => String(row?.name || "").trim().toLowerCase() === needle) || null;
   if (!item) return { ok: false, error: CONSUMABLE_QR_NOT_FOUND, name };
   return { ok: true, item, name: item.name };
+}
+
+export const CONSUMABLE_QR_GROUPS = [
+  { name: "18ga Nails", members: ["3/4\" 18ga Nails", "1 1/4\" 18ga Nails", "1 1/2\" 18ga Nails", "2\" 18ga Nails"] },
+  { name: "15ga Nails", members: ["1 1/4\" 15ga Nails", "1 1/2\" 15ga Nails", "2\" 15ga Nails", "2 1/2\" 15ga Nails"] },
+  { name: "16ga Nails", members: ["1 1/2\" 16ga Nails", "2\" 16ga Nails", "2 1/2\" 16ga Nails"] },
+  { name: "23ga Nails", members: ["1/2\" 23ga Nails", "3/4\" 23ga Nails", "1\" 23ga Nails", "1 1/4\" 23ga Nails"] },
+  { name: "Framing Nails", members: ["2 3/8\" Framing Nails", "3\" Framing Nails"] },
+  { name: "Galvanized Framing Nails", members: ["2\" Framing Nails, Galvanized", "2 3/8\" Framing Nails, Galvanized", "3\" Framing Nails, Galvanized"] },
+  { name: "Positive Placement Nails", members: ["1 1/2\" Positive Placement Nails", "2 1/2\" Positive Placement Nails"] },
+  { name: "Ramset Nails", members: ["1/2\" Ramset Nails", "1 1/4\" Ramset Nails", "1 7/8\" Ramset Nails", "2 1/2\" Ramset Nails"] },
+  { name: "Cabinet Screws", members: ["2 1/2\" Cabinet Screws", "3 1/8\" Cabinet Screws"] },
+  { name: "Structural GRK", members: ["1 1/2\" Structural GRK", "2 1/2\" Structural GRK"] },
+  { name: "Self-Drilling Panheads", members: ["1/2\" Self-Drilling Panheads", "1 1/4\" Self-Drilling Panheads"] },
+  { name: "Self-Drilling Screws", members: ["1 1/4\" Self-Drilling Screws", "1 5/8\" Self-Drilling Screws", "1 7/8\" Self-Drilling Screws"] },
+  { name: "Tek Screws", members: ["1 1/2\" Tek Screws", "1 5/8\" Tek Screws", "2 3/4\" Tek Screws"] },
+  { name: "Trim Screws", members: ["1 1/2\" Trim Screws", "2\" Trim Screws", "2 1/2\" Trim Screws"] },
+  { name: "Tapcons", members: ["1/4 x 1 3/4\" Tapcons", "1/4 x 2 1/4\" Tapcons", "1/4 x 2 3/4\" Tapcons", "1/4 x 3 1/4\" Tapcons"] },
+  { name: "Circular Saw Blades", members: ["6 1/2\" 24T Saw Blade", "7 1/4\" 24T Saw Blade", "8 1/4\" 40T Saw Blade", "8 1/4\" 60T Saw Blade", "10\" 40T Saw Blade", "10\" 60T Saw Blade", "10\" 80T Saw Blade", "10\" 100T Saw Blade", "12\" 40T Saw Blade", "12\" 44T Saw Blade", "12\" 60T Saw Blade", "12\" 80T Saw Blade", "12\" 100T Saw Blade"] },
+  { name: "Jig Saw Blades", members: ["Clean For Wood Jig Saw Blades", "Speed For Wood Jig Saw Blades", "Basic For Wood Jig Saw Blades", "Downward Cut For Wood Jig Saw Blades", "Thin Metal Jig Saw Blades", "Medium Metal Jig Saw Blades"] },
+];
+
+export function parseConsumableGroupQr(raw) {
+  const text = String(raw || "").trim();
+  const prefix = CONSUMABLE_QR_GROUP_PREFIX.toLowerCase();
+  if (!text.toLowerCase().startsWith(prefix)) return "";
+  return text.slice(CONSUMABLE_QR_GROUP_PREFIX.length).trim();
+}
+
+export function findConsumableQrGroup(name) {
+  const needle = String(name || "").trim().toLowerCase();
+  if (!needle) return null;
+  return CONSUMABLE_QR_GROUPS.find((group) => group.name.toLowerCase() === needle) || null;
+}
+
+export function consumableSizeLabel(itemName, familyName) {
+  const name = String(itemName || "").trim();
+  const family = String(familyName || "").trim();
+  if (family && name.toLowerCase().endsWith(family.toLowerCase())) {
+    const size = name.slice(0, name.length - family.length).replace(/[,\s]+$/, "").trim();
+    if (size) return size;
+  }
+  return name;
+}
+
+export function matchConsumableGroupMembers(items, group) {
+  const members = [];
+  (group?.members || []).forEach((memberName) => {
+    const needle = String(memberName || "").trim().toLowerCase();
+    const item = (items || []).find((row) => String(row?.name || "").trim().toLowerCase() === needle);
+    if (item) members.push(item);
+  });
+  return members;
+}
+
+export function resolveConsumableScan(items, raw) {
+  const groupName = parseConsumableGroupQr(raw);
+  if (groupName) {
+    const group = findConsumableQrGroup(groupName);
+    if (!group) return { ok: false, kind: "group", error: CONSUMABLE_QR_NOT_FOUND, name: groupName, members: [] };
+    const members = matchConsumableGroupMembers(items, group);
+    if (!members.length) return { ok: false, kind: "group", error: CONSUMABLE_QR_GROUP_EMPTY, name: group.name, group, members: [] };
+    return { ok: true, kind: "group", name: group.name, group, members };
+  }
+  const matched = matchConsumableQr(items, raw);
+  return { ...matched, kind: "item" };
 }
 
 export function scanLogAllowsReturn(session) {

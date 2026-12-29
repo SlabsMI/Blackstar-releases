@@ -7,11 +7,11 @@ import {
   writeActionsEnabled, canEditConsumableLog, canScanConsumableQr, pinStepFor, pinAction, sessionRole,
   batchCheckoutEligible, batchMineEligible, batchToolsMessage, batchConsumablesMessage, batchQuantitiesReady,
   holdMovedTooFar, HOLD_MS, normalizeTheme, editLogPayload, editLogError, logDateInput,
-  matchConsumableQr, scanLogMode, scanLogAllowsReturn, scanLogJobsiteRequired, scanLogJobsiteValue,
+  matchConsumableQr, resolveConsumableScan, consumableSizeLabel, scanLogMode, scanLogAllowsReturn, scanLogJobsiteRequired, scanLogJobsiteValue,
   scanCameraSheet, addScanQueueItem, removeScanQueueItem, preserveScanBatch, scanBatchSheet, scanBatchError, scanBatchPayloads,
-} from "./logic.js?v=1.0.34";
+} from "./logic.js?v=1.0.35";
 
-const VERSION = "1.0.34";
+const VERSION = "1.0.35";
 const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "C", "0", "⌫"];
 const state = {
   screen: "signin",
@@ -681,6 +681,24 @@ function sheetHtml() {
       </div>
     </div></div>`;
   }
+  if (sheet.kind === "scan-size") {
+    if (!canScanConsumableQr(state.session)) return "";
+    const members = sheet.members || [];
+    return `<div class="sheet scan-log-sheet"><div class="panel">
+      <h2>${esc(sheet.group?.name || "Choose a size")}</h2>
+      <p class="muted">Pick the size you are taking.</p>
+      ${members.map((item) => {
+        const stock = stockLabel(item.onHand, item.unit);
+        const unit = assignedUnit(item.unit) || item.unit || "";
+        return `<button class="size-choice" type="button" data-act="pick-scan-size" data-row="${item.sheetRow}">
+          <strong>${esc(consumableSizeLabel(item.name, sheet.group?.name))}</strong>
+          <small>${esc(item.name)}${stock ? ` · In Stock ${esc(stock)}` : unit ? ` · ${esc(unit)}` : ""}</small>
+        </button>`;
+      }).join("")}
+      ${sheet.error ? `<p class="danger">${esc(sheet.error)}</p>` : ""}
+      <button class="textbtn" type="button" data-act="cancel-scan-size">Back to scanner</button>
+    </div></div>`;
+  }
   if (sheet.kind === "scan-batch") {
     if (!canScanConsumableQr(state.session)) return "";
     const mode = scanLogMode(sheet.mode, state.session);
@@ -1037,6 +1055,40 @@ document.addEventListener("click", async (event) => {
     stopScanner();
     state.sheet = scanBatchSheet(batch);
     render();
+    return;
+  }
+  if (act === "cancel-scan-size") {
+    if (state.sheet?.kind !== "scan-size") return;
+    lastScanValue = "";
+    lastScanAt = 0;
+    state.sheet = scanCameraSheet(preserveScanBatch(state.sheet));
+    render();
+    return;
+  }
+  if (act === "pick-scan-size") {
+    if (state.busy || !canScanConsumableQr(state.session) || state.sheet?.kind !== "scan-size") return;
+    const item = (state.sheet.members || []).find((row) => String(row.sheetRow) === String(el.dataset.row));
+    if (!item) return;
+    const batch = preserveScanBatch(state.sheet);
+    const before = batch.items.length;
+    const result = addScanQueueItem(batch.items, item);
+    batch.items = result.queue;
+    if (!batch.quantities) batch.quantities = {};
+    if (!result.duplicate) batch.quantities[item.sheetRow] = batch.quantities[item.sheetRow] || "1";
+    lastScanValue = "";
+    lastScanAt = 0;
+    if (result.duplicate) {
+      state.sheet = scanCameraSheet(batch);
+      showToast(`Already in batch: ${item.name}`);
+      return;
+    }
+    if (before === 0) {
+      state.sheet = scanBatchSheet(batch);
+      render();
+      return;
+    }
+    state.sheet = scanCameraSheet(batch);
+    showToast(`✓ Added: ${item.name}`);
     return;
   }
   if (act === "scan-more") {
@@ -1553,7 +1605,23 @@ function handleConsumableScan(raw) {
   if (raw === lastScanValue) return;
   lastScanValue = raw;
   lastScanAt = Date.now();
-  const matched = matchConsumableQr(state.snapshot?.consumables || [], raw);
+  const matched = resolveConsumableScan(state.snapshot?.consumables || [], raw);
+  if (matched.kind === "group") {
+    if (!matched.ok) {
+      showScanError(matched.error);
+      return;
+    }
+    stopScanner();
+    state.sheet = {
+      kind: "scan-size",
+      group: matched.group,
+      members: matched.members,
+      batch: preserveScanBatch(state.sheet),
+      error: "",
+    };
+    render();
+    return;
+  }
   if (!matched.ok) {
     showScanError(matched.error);
     return;
