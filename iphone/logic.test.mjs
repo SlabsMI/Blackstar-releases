@@ -50,6 +50,7 @@ import {
   consumableSizeLabel,
   CONSUMABLE_QR_GROUPS,
   CONSUMABLE_QR_GROUP_ALIASES,
+  CONSUMABLE_QR_SINGLES,
   CONSUMABLE_QR_GROUP_EMPTY,
   scanLogPayload,
   scanLogMode,
@@ -408,7 +409,8 @@ assert.equal(matchConsumableQr(inventory, "BLACKSTAR:CONSUMABLE:Unknown Item").e
 assert.equal(matchConsumableQr(inventory, "Missing Screws").error, "Item not found in Consumables Inventory");
 assert.equal(matchConsumableQr(inventory, "").error, CONSUMABLE_QR_NOT_FOUND);
 assert.equal(matchConsumableQr(inventory, "BLACKSTAR:TOOL:Tapcons").ok, false);
-assert.equal(CONSUMABLE_QR_GROUPS.length, 16);
+assert.equal(CONSUMABLE_QR_GROUPS.length, 21);
+assert.equal(CONSUMABLE_QR_SINGLES.length, 33);
 assert.equal(CONSUMABLE_QR_GROUPS.some((group) => group.name === "Galvanized Framing Nails"), false);
 assert.equal(CONSUMABLE_QR_GROUPS.some((group) => group.name === "Self-Drilling Screws"), false);
 assert.equal(CONSUMABLE_QR_GROUP_ALIASES.length, 2);
@@ -460,6 +462,40 @@ assert.deepEqual(resolveConsumableScan(regroupedInventory, "BLACKSTAR:CONSUMABLE
 assert.deepEqual(resolveConsumableScan(regroupedInventory, "BLACKSTAR:CONSUMABLE-GROUP:Galvanized Framing Nails").members.map((item) => item.name), ['2" Framing Nails, Galvanized']);
 assert.deepEqual(resolveConsumableScan(regroupedInventory, "BLACKSTAR:CONSUMABLE-GROUP:Self-Drilling Screws").members.map((item) => item.name), ['1 1/4" Self-Drilling Screws', '1 5/8" Self-Drilling Screws']);
 assert.equal(resolveConsumableScan(regroupedInventory, 'BLACKSTAR:CONSUMABLE:1 1/4" Self-Drilling Screws').item.name, '1 1/4" Self-Drilling Screws');
+assert.equal(parseConsumableGroupQr("BLACKSTAR:CONSUMABLE-GROUP:Miter/Table Saw Blades"), "Miter/Table Saw Blades");
+assert.equal(findConsumableQrGroup("Miter/Table Saw Blades").name, "Miter/Table Saw Blades");
+assert.equal(findConsumableQrGroup("Circular Saw Blades").members.length, 2);
+assert.equal(findConsumableQrGroup("Hammer Drill Bits").members.includes('1/8" Drill Bit'), false);
+assert.equal(findConsumableQrGroup("Drill Bits").members.includes('3/16" x 6" SDS Bit'), false);
+assert.equal(findConsumableQrGroup("Drill Bits").members.length, 20);
+const stickerInventory = [
+  ...CONSUMABLE_QR_GROUPS.flatMap((group) => group.members),
+  ...CONSUMABLE_QR_GROUP_ALIASES.flatMap((group) => group.members),
+  ...CONSUMABLE_QR_SINGLES.map((item) => item.name),
+].map((name, index) => ({ sheetRow: index + 1, name, unit: "each", onHand: "1" }));
+const stickerPayloads = [
+  ...CONSUMABLE_QR_GROUPS.map((group) => `BLACKSTAR:CONSUMABLE-GROUP:${group.name}`),
+  ...CONSUMABLE_QR_SINGLES.map((item) => item.payload),
+];
+assert.equal(stickerPayloads.length, 54);
+stickerPayloads.forEach((payload) => {
+  const resolved = resolveConsumableScan(stickerInventory, payload);
+  assert.equal(resolved.ok, true, payload);
+  if (resolved.kind === "group") {
+    assert.equal(resolved.members.length > 0, true, payload);
+    const labels = resolved.members.map((item) => consumableSizeLabel(item.name, resolved.group.name));
+    assert.equal(new Set(labels).size, labels.length, payload);
+    labels.forEach((label) => assert.equal(Boolean(label), true, payload));
+  } else {
+    assert.equal(resolved.item.name.length > 0, true, payload);
+  }
+});
+assert.deepEqual(resolveConsumableScan(stickerInventory, "BLACKSTAR:CONSUMABLE-GROUP:Hammer Drill Bits").members.map((item) => item.name), ['3/16" x 6" SDS Bit', '1/4" x 6" SDS Bit']);
+assert.equal(consumableSizeLabel('3/16" x 6" SDS Bit', "Hammer Drill Bits"), '3/16" x 6" SDS Bit');
+assert.equal(consumableSizeLabel('1/2" x 18" Long Drill Bit', "Drill Bits"), '1/2" x 18" Long Drill Bit');
+assert.equal(consumableSizeLabel('3/16" Snap Toggles', "Snap Toggles"), '3/16"');
+assert.equal(resolveConsumableScan(stickerInventory, 'BLACKSTAR:CONSUMABLE:1" Lead Pins').item.name, '1" Lead Pins');
+assert.equal(scanLogPayload(resolveConsumableScan(stickerInventory, 'BLACKSTAR:CONSUMABLE:1" Lead Pins').item, 1, "out", "Quincy St", "Andy Kreps", "", "12/30/2026", { role: "foreman", isForeman: true, token: "foreman-session" }).item, '1" Lead Pins');
 
 assert.equal(canScanConsumableQr({ role: "manager", isManager: true, token: "manager-session" }), true);
 assert.equal(canScanConsumableQr({ role: "foreman", isForeman: true, token: "foreman-session" }), true);
