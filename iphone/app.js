@@ -7,11 +7,11 @@ import {
   writeActionsEnabled, canEditConsumableLog, canSeeFullConsumableLog, visibleConsumableLog, canScanConsumableQr, pinStepFor, pinAction, sessionRole,
   batchCheckoutEligible, batchMineEligible, batchToolsMessage, batchConsumablesMessage, batchQuantitiesReady,
   holdMovedTooFar, HOLD_MS, normalizeTheme, editLogPayload, editLogError, logDateInput,
-  matchConsumableQr, resolveConsumableScan, consumableSizeLabel, scanLogMode, scanLogAllowsReturn, scanLogJobsiteRequired, scanLogJobsiteValue,
+  resolveConsumableScan, consumableSizeLabel, scanLogMode, scanLogAllowsReturn, scanLogJobsiteRequired, scanLogJobsiteValue,
   scanCameraSheet, addScanQueueItem, removeScanQueueItem, preserveScanBatch, scanBatchSheet, scanBatchError, scanBatchPayloads,
-} from "./logic.js?v=1.0.37";
+} from "./logic.js?v=1.0.38";
 
-const VERSION = "1.0.37";
+const VERSION = "1.0.38";
 const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "C", "0", "⌫"];
 const state = {
   screen: "signin",
@@ -101,6 +101,7 @@ async function apiPost(action, payload, session) {
     if (error && error.name === "AbortError") throw new Error("The warehouse took too long.");
     throw error;
   }
+  if (!response.ok) throw new Error(`Warehouse returned ${response.status}`);
   const data = await response.json();
   if (data && data.ok === false && !data.needsPin) throw new Error(data.error || "The warehouse rejected that.");
   return data;
@@ -115,8 +116,10 @@ function applyPull(data) {
     const person = snap.roster.find((row) => row.number === state.session.number);
     if (!person || !person.active) {
       saveSession(null);
+      resetSignedOutState();
       state.screen = "signin";
-      state.banner = "That employee is not active on the roster.";
+      state.error = "That employee is not active on the roster.";
+      state.banner = "";
       return;
     }
     const token = state.session.token || null;
@@ -128,10 +131,45 @@ function applyPull(data) {
       state.confirming = false;
       state.screen = "pin";
       saveSession(null);
+      resetSignedOutState();
       return;
     }
     saveSession({ ...state.session, name: person.name, role: person.role, isForeman: person.role === "foreman" || person.role === "manager", isManager: person.role === "manager", token });
+    if (state.tab === "requests" && !writeActionsEnabled(state.session)) state.tab = "tools";
+    if (!writeActionsEnabled(state.session)) {
+      state.selectMode = "";
+      state.selectedTools = [];
+      state.selectedItems = [];
+      if (state.sheet && state.sheet.kind !== "pick") state.sheet = null;
+    }
+    if (state.sheet?.kind === "edit-log" && !canEditConsumableLog(state.session)) state.sheet = null;
+    if ((state.sheet?.kind === "scan" || state.sheet?.kind === "scan-size" || state.sheet?.kind === "scan-batch") && !canScanConsumableQr(state.session)) {
+      state.sheet = null;
+      stopScanner();
+    }
   }
+}
+
+function resetSignedOutState() {
+  state.sheet = null;
+  state.requests = [];
+  state.requestsError = "";
+  state.certs = null;
+  state.leaderboard = [];
+  state.leaderboardError = "";
+  state.certView = "mine";
+  state.crewOpen = "";
+  state.openRequest = null;
+  state.requestMode = "new";
+  state.selectMode = "";
+  state.selectedTools = [];
+  state.selectedItems = [];
+  state.query = "";
+  state.banner = "";
+  state.toast = "";
+  state.consumableView = "inventory";
+  state.draft = { jobsite: "", custom: "", date: "", method: "Pickup", notes: "", items: [] };
+  stopScanner();
 }
 
 async function refresh() {
@@ -145,7 +183,7 @@ async function refresh() {
     if (!shouldApplyRefresh(epoch, state.saveEpoch) || seq !== state.refreshSeq || state.busy) return;
     applyPull(data);
     if (!shouldApplyRefresh(epoch, state.saveEpoch) || seq !== state.refreshSeq || state.busy) return;
-    if (state.session?.role === "foreman" && state.session.token) {
+    if (writeActionsEnabled(state.session)) {
       try {
         await loadRequests();
       } catch (error) {
@@ -169,11 +207,14 @@ async function loadCerts() {
     state.certs = null;
     return;
   }
+  const number = state.session.number;
   try {
-    const data = await apiPost("employeeCerts", { employeeNumber: state.session.number });
+    const data = await apiPost("employeeCerts", { employeeNumber: number });
+    if (!state.session || state.session.number !== number) return;
     state.certs = parseCerts(data);
     await loadLeaderboard();
   } catch (error) {
+    if (!state.session || state.session.number !== number) return;
     const message = error.message || "Couldn't load certs.";
     state.certs = {
       unavailable: certsUnavailable(message),
@@ -191,24 +232,29 @@ async function loadLeaderboard() {
     state.leaderboardError = "";
     return;
   }
+  const number = state.session.number;
   try {
     const data = await apiPost("certLeaderboard", {});
+    if (!state.session || state.session.number !== number) return;
     const parsed = parseLeaderboard(data);
     state.leaderboard = parsed.people;
     state.leaderboardError = parsed.error || "";
   } catch (error) {
+    if (!state.session || state.session.number !== number) return;
     state.leaderboard = [];
     state.leaderboardError = "Couldn't load crew progress";
   }
 }
 
 async function loadRequests() {
-  if (state.session?.role !== "foreman" || !state.session?.token) {
+  if (!writeActionsEnabled(state.session)) {
     state.requests = [];
     state.requestsError = "";
     return;
   }
+  const number = state.session.number;
   const data = await apiPost("foremanListRequests", {}, state.session.token);
+  if (!state.session || state.session.number !== number) return;
   state.requests = data.requests || [];
   state.requestsError = "";
 }
@@ -428,6 +474,7 @@ function leaveCrewToMine() {
 }
 
 window.addEventListener("popstate", () => {
+  if (!state.session || state.screen !== "app") return;
   applyCrewHistory();
   render();
 });
@@ -805,7 +852,7 @@ function settingsHtml() {
 }
 
 function captureOpenForm() {
-  const form = document.querySelector("form[data-form='checkout'], form[data-form='use'], form[data-form='batch-tools'], form[data-form='batch-log'], form[data-form='edit-log'], form[data-form='scan-log'], form[data-form='scan-batch']");
+  const form = document.querySelector("form[data-form='checkout'], form[data-form='use'], form[data-form='batch-tools'], form[data-form='batch-log'], form[data-form='edit-log'], form[data-form='scan-batch']");
   if (!form || !state.sheet) return;
   if (form.jobsite) state.sheet.jobsite = form.jobsite.value;
   if (form.custom) state.sheet.custom = form.custom.value;
@@ -828,7 +875,7 @@ function render() {
   root.innerHTML = main + sheetHtml() + settingsHtml() + (state.toast ? `<p class="toast">${esc(state.toast)}</p>` : "");
   if (state.sheet?.kind === "scan") attachScanner();
   else stopScanner();
-  if ((state.sheet?.kind === "scan-log" || state.sheet?.kind === "scan-batch") && state.sheet.focusQty) {
+  if (state.sheet?.kind === "scan-batch" && state.sheet.focusQty) {
     state.sheet.focusQty = false;
     queueMicrotask(focusScanQty);
   }
@@ -917,7 +964,9 @@ async function finishPin() {
     state.screen = "app";
     state.pending = null;
     state.digits = "";
-    if (role === "foreman") await loadRequests().catch(() => {});
+    if (writeActionsEnabled(state.session)) {
+      try { await loadRequests(); } catch (error) { state.requestsError = error.message || "Couldn't load requests."; }
+    }
     await loadCerts().catch(() => {});
   } catch (error) {
     state.error = error.message || "Couldn't sign in.";
@@ -931,6 +980,7 @@ async function checkout(form) {
   if (state.busy || !writeActionsEnabled(state.session)) return;
   captureOpenForm();
   const tool = state.sheet?.tool;
+  if (!tool) return;
   const jobsite = (state.sheet.custom || "").trim() || state.sheet.jobsite || "";
   const note = state.sheet.note || "";
   const error = jobsiteError(jobsite);
@@ -959,7 +1009,8 @@ async function checkout(form) {
 async function useItem(form) {
   if (state.busy || !writeActionsEnabled(state.session)) return;
   captureOpenForm();
-  const item = state.sheet.item;
+  const item = state.sheet?.item;
+  if (!item) return;
   const qty = Number(state.sheet.qty);
   if (!qty || qty <= 0) {
     state.banner = "Enter a quantity greater than zero.";
@@ -1035,7 +1086,7 @@ document.addEventListener("click", async (event) => {
   if (act === "pin-next") finishPin();
   if (act === "refresh") refresh();
   if (act === "reload") location.reload();
-  if (act === "signout") { saveSession(null); state.certs = null; state.screen = "signin"; state.settings = false; state.tab = "tools"; render(); }
+  if (act === "signout") { saveSession(null); resetSignedOutState(); state.screen = "signin"; state.settings = false; state.tab = "tools"; render(); }
   if (event.target.dataset.filter) { state.filter = event.target.dataset.filter; render(); }
   if (event.target.dataset.certview) {
     if (event.target.dataset.certview === "board") enterCrewList();
@@ -1049,7 +1100,6 @@ document.addEventListener("click", async (event) => {
   if (act === "scan-qr") {
     if (state.busy || !canScanConsumableQr(state.session)) return;
     lastScanValue = "";
-    lastScanAt = 0;
     state.sheet = scanCameraSheet();
     render();
     return;
@@ -1066,7 +1116,6 @@ document.addEventListener("click", async (event) => {
   if (act === "cancel-scan-size") {
     if (state.sheet?.kind !== "scan-size") return;
     lastScanValue = "";
-    lastScanAt = 0;
     state.sheet = scanCameraSheet(preserveScanBatch(state.sheet));
     render();
     return;
@@ -1082,7 +1131,6 @@ document.addEventListener("click", async (event) => {
     if (!batch.quantities) batch.quantities = {};
     if (!result.duplicate) batch.quantities[item.sheetRow] = batch.quantities[item.sheetRow] || "1";
     lastScanValue = "";
-    lastScanAt = 0;
     if (result.duplicate) {
       state.sheet = scanCameraSheet(batch);
       showToast(`Already in batch: ${item.name}`);
@@ -1101,7 +1149,6 @@ document.addEventListener("click", async (event) => {
     if (state.busy || !canScanConsumableQr(state.session) || state.sheet?.kind !== "scan-batch") return;
     captureOpenForm();
     lastScanValue = "";
-    lastScanAt = 0;
     state.sheet = scanCameraSheet(preserveScanBatch(state.sheet));
     render();
     return;
@@ -1122,7 +1169,7 @@ document.addEventListener("click", async (event) => {
       return;
     }
   }
-  if (event.target.dataset.scanmode && (state.sheet?.kind === "scan-batch" || state.sheet?.kind === "scan-log")) {
+  if (event.target.dataset.scanmode && state.sheet?.kind === "scan-batch") {
     captureOpenForm();
     state.sheet.mode = scanLogMode(event.target.dataset.scanmode, state.session);
     state.sheet.focusQty = true;
@@ -1180,12 +1227,15 @@ document.addEventListener("click", async (event) => {
   }
   if (act === "checkout") {
     if (state.busy || !writeActionsEnabled(state.session)) return;
-    state.sheet = { kind: "checkout", tool: state.snapshot.tools.find((tool) => tool.id === el.dataset.id), jobsite: "", custom: "", note: "" };
+    const tool = state.snapshot.tools.find((row) => row.id === el.dataset.id);
+    if (!tool) return;
+    state.sheet = { kind: "checkout", tool, jobsite: "", custom: "", note: "" };
     render();
   }
   if (act === "return") {
     if (state.busy || !writeActionsEnabled(state.session)) return;
     const tool = state.snapshot.tools.find((row) => row.id === el.dataset.id);
+    if (!tool) return;
     if (!confirm(`Return ${tool.toolName} to the warehouse?`)) return;
     state.busy = true;
     state.banner = "";
@@ -1204,7 +1254,9 @@ document.addEventListener("click", async (event) => {
   }
   if (act === "use") {
     if (state.busy || !writeActionsEnabled(state.session)) return;
-    state.sheet = { kind: "use", target: "jobsite", qty: "1", jobsite: "", custom: "", note: "", item: state.snapshot.consumables.find((row) => String(row.sheetRow) === el.dataset.row) };
+    const item = state.snapshot.consumables.find((row) => String(row.sheetRow) === el.dataset.row);
+    if (!item) return;
+    state.sheet = { kind: "use", target: "jobsite", qty: "1", jobsite: "", custom: "", note: "", item };
     render();
   }
   if (event.target.dataset.targetmode) { captureOpenForm(); state.sheet.target = event.target.dataset.targetmode; render(); }
@@ -1218,6 +1270,7 @@ document.addEventListener("click", async (event) => {
       }
     } else {
       const item = state.snapshot.consumables.find((row) => String(row.sheetRow) === el.dataset.id);
+      if (!item) return;
       const existing = state.draft.items.find((row) => row.key === `c-${item.sheetRow}`);
       if (existing) existing.qty += 1;
       else state.draft.items.push({ key: `c-${item.sheetRow}`, type: "Consumable", name: item.name, code: "", category: item.category, qty: 1 });
@@ -1286,7 +1339,7 @@ document.addEventListener("input", (event) => {
 
 document.addEventListener("submit", (event) => {
   const form = event.target;
-  if (form.dataset.form === "checkout" || form.dataset.form === "use" || form.dataset.form === "batch-tools" || form.dataset.form === "batch-log" || form.dataset.form === "edit-log" || form.dataset.form === "scan-log" || form.dataset.form === "scan-batch") {
+  if (form.dataset.form === "checkout" || form.dataset.form === "use" || form.dataset.form === "batch-tools" || form.dataset.form === "batch-log" || form.dataset.form === "edit-log" || form.dataset.form === "scan-batch") {
     event.preventDefault();
     if (state.busy) return;
     if (form.dataset.form === "checkout") checkout(form);
@@ -1539,7 +1592,6 @@ let scannerDetector = null;
 let scannerCanvas = null;
 let scannerStarting = false;
 let lastScanValue = "";
-let lastScanAt = 0;
 
 function cameraErrorMessage(error) {
   const name = error?.name || "";
@@ -1566,7 +1618,7 @@ function stopScanner() {
 }
 
 function focusScanQty() {
-  const input = document.querySelector("form[data-form='scan-batch'] input[data-batch-qty], form[data-form='scan-log'] input[name='qty']");
+  const input = document.querySelector("form[data-form='scan-batch'] input[data-batch-qty]");
   if (!input) return;
   input.focus();
   if (typeof input.select === "function") input.select();
@@ -1610,7 +1662,6 @@ function handleConsumableScan(raw) {
   if (state.sheet?.kind !== "scan" || state.busy || !canScanConsumableQr(state.session)) return;
   if (raw === lastScanValue) return;
   lastScanValue = raw;
-  lastScanAt = Date.now();
   const matched = resolveConsumableScan(state.snapshot?.consumables || [], raw);
   if (matched.kind === "group") {
     if (!matched.ok) {

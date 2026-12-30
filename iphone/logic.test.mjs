@@ -6,7 +6,6 @@ import {
   signInError,
   mergeRoster,
   canChangeStock,
-  refreshedAccess,
   parseSnapshot,
   visibleTools,
   isWarehouse,
@@ -31,6 +30,8 @@ import {
   parseCerts,
   certsUnavailable,
   rankCertLeaderboard,
+  parseLeaderboard,
+  crewProgressVisible,
   crewHistoryStep,
   shouldApplyRefresh,
   writeActionsEnabled,
@@ -49,15 +50,12 @@ import {
   CONSUMABLE_QR_GROUPS,
   CONSUMABLE_QR_GROUP_ALIASES,
   CONSUMABLE_QR_GROUP_EMPTY,
-  scanLogSheet,
-  scanLogError,
   scanLogPayload,
   scanLogMode,
   scanLogDirection,
   scanLogAllowsReturn,
   scanLogJobsiteRequired,
   scanLogJobsiteValue,
-  afterScanLogSave,
   emptyScanBatch,
   scanCameraSheet,
   addScanQueueItem,
@@ -109,9 +107,6 @@ assert.equal(matchEmployee(roster, "1").employee.role, "foreman");
 assert.equal(canChangeStock(matchEmployee(roster, "001").employee), true);
 assert.equal(canChangeStock(matchEmployee(roster, "002").employee), false);
 assert.equal(matchEmployee(roster, "008").ok, false);
-const kept = refreshedAccess(roster, "001", "pin-session");
-assert.equal(kept.token, "pin-session");
-assert.equal(refreshedAccess(roster, "002", "pin-session").token, "pin-session");
 assert.equal(writeActionsEnabled({ role: "employee", token: "pin-session" }), false);
 
 const snap = parseSnapshot({
@@ -149,6 +144,33 @@ const board = rankCertLeaderboard([
 assert.deepEqual(board.map((row) => row.person.name), ["Andy Kreps", "Seth Baglia", "Doug Houseman", "Cody Dalenberg"]);
 assert.equal(board[0].earned, 5);
 assert.equal(board.at(-1).earned, 0);
+assert.equal(crewProgressVisible({ number: "001" }), true);
+assert.equal(crewProgressVisible({ number: "003" }), false);
+assert.equal(crewProgressVisible({ number: "3" }), false);
+assert.equal(crewProgressVisible({ number: "004" }), false);
+assert.equal(crewProgressVisible({ number: "006" }), false);
+assert.equal(crewProgressVisible({ number: "010" }), false);
+assert.equal(crewProgressVisible({ number: "10" }), false);
+const hiddenBoard = parseLeaderboard({
+  ok: true,
+  people: [
+    { number: "003", name: "Cameron Mouland", certs: [{ name: "Doors", earned: true }] },
+    { number: "001", name: "Andy Kreps", certs: [{ name: "Doors", earned: true }] },
+    { number: "004", name: "Cody Dalenberg", certs: [] },
+    { number: "006", name: "Dan Ruid", certs: [] },
+    { number: "010", name: "Ken Ruid", certs: [] },
+    { number: "012", name: "Seth Baglia", certs: [{ name: "Trim", earned: true }] },
+  ],
+});
+assert.deepEqual(hiddenBoard.people.map((person) => person.number), ["001", "012"]);
+assert.deepEqual(rankCertLeaderboard([
+  { number: "003", name: "Cameron Mouland", certs: [{ name: "Doors", earned: true }] },
+  { number: "012", name: "Seth Baglia", certs: [{ name: "Trim", earned: true }] },
+  { number: "010", name: "Ken Ruid", certs: [] },
+]).map((row) => row.person.number), ["012"]);
+assert.equal(writeActionsEnabled({ role: "manager", isManager: true, token: "manager-session" }), true);
+assert.equal(envelope("employeeCerts", { employeeNumber: "001" }, "pin-session").token, "");
+assert.equal(Object.prototype.hasOwnProperty.call(envelope("pull", {}, "pin-session"), "secret"), false);
 assert.deepEqual(crewHistoryStep(null, "board"), { push: "board" });
 assert.deepEqual(crewHistoryStep("board", "board"), { go: 0 });
 assert.deepEqual(crewHistoryStep("board", "detail:007"), { push: "detail:007" });
@@ -445,12 +467,6 @@ assert.equal(canEditConsumableLog({ role: "foreman", isForeman: true, token: "fo
 assert.equal(canEditConsumableLog({ role: "employee", token: "employee-session" }), false);
 assert.equal(canEditConsumableLog({ role: "manager", token: "manager-session" }), true);
 
-const scanSheet = scanLogSheet(screws);
-assert.equal(scanSheet.kind, "scan-log");
-assert.equal(scanSheet.mode, "in");
-assert.equal(scanSheet.item.name, '1 1/4" Construction Screws');
-assert.equal(scanSheet.qty, "1");
-assert.equal(scanSheet.focusQty, true);
 const foremanSession = { role: "foreman", isForeman: true, token: "foreman-session" };
 const managerSession = { role: "manager", isManager: true, token: "manager-session" };
 assert.equal(scanLogAllowsReturn(foremanSession), false);
@@ -469,15 +485,6 @@ assert.equal(scanLogJobsiteRequired("in", foremanSession), false);
 assert.equal(scanLogJobsiteRequired("return", managerSession), false);
 assert.equal(scanLogJobsiteValue({ jobsite: "Quincy St", custom: "" }), "Quincy St");
 assert.equal(scanLogJobsiteValue({ jobsite: "Quincy St", custom: "House Framing" }), "House Framing");
-assert.equal(scanLogError({ qty: "", mode: "in" }, foremanSession), "Enter a quantity greater than zero.");
-assert.equal(scanLogError({ qty: "0", mode: "out", jobsite: "Quincy St" }, foremanSession), "Enter a quantity greater than zero.");
-assert.equal(scanLogError({ qty: "2", mode: "in" }, foremanSession), null);
-assert.equal(scanLogError({ qty: "2", mode: "in", jobsite: "", custom: "" }, managerSession), null);
-assert.equal(scanLogError({ qty: "1", mode: "return", jobsite: "", custom: "" }, managerSession), null);
-assert.equal(scanLogError({ qty: "1", mode: "out", jobsite: "" }, foremanSession), "Choose a jobsite or type a new one.");
-assert.equal(scanLogError({ qty: "1", mode: "out", jobsite: "Quincy St" }, foremanSession), null);
-assert.equal(scanLogError({ qty: "1", mode: "in", custom: "Warehouse" }, foremanSession), "That name can't be used as a jobsite. Pick one from the list or type a new name.");
-assert.equal(scanLogError({ qty: "1", mode: "return", jobsite: "Quincy St" }, managerSession), null);
 const foremanCheckIn = scanLogPayload(screws, 3, "in", "Quincy St", "Andy Kreps", "Restock", "12/28/2026", foremanSession);
 assert.equal(foremanCheckIn.direction, "Received");
 assert.equal(foremanCheckIn.jobsite, "Quincy St");
@@ -508,9 +515,6 @@ assert.equal(envelope("employeeLogConsumable", managerReturn, "manager-session")
 const managerReturnSite = scanLogPayload(screws, 1, "return", "Quincy St", "Morgan Hale", "Leftover", "12/28/2026", managerSession);
 assert.equal(managerReturnSite.direction, "Returned");
 assert.equal(managerReturnSite.jobsite, "Quincy St");
-assert.equal(afterScanLogSave(true).kind, "scan");
-assert.equal(afterScanLogSave(true).error, "");
-assert.equal(afterScanLogSave(false), null);
 
 const tapcons = { sheetRow: 9, name: "Tapcons", unit: "box", onHand: "2 boxes", category: "Fasteners" };
 let queue = [];
