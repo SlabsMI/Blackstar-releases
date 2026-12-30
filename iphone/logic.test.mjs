@@ -3,6 +3,7 @@ import {
   normalizeNumber,
   typedDigits,
   matchEmployee,
+  findRosterPerson,
   signInError,
   mergeRoster,
   canChangeStock,
@@ -107,6 +108,9 @@ assert.equal(matchEmployee(roster, "1").employee.role, "foreman");
 assert.equal(canChangeStock(matchEmployee(roster, "001").employee), true);
 assert.equal(canChangeStock(matchEmployee(roster, "002").employee), false);
 assert.equal(matchEmployee(roster, "008").ok, false);
+assert.equal(findRosterPerson(roster, "1").number, "001");
+assert.equal(findRosterPerson(roster, "001").name, "Andy Kreps");
+assert.equal(findRosterPerson(roster, "999"), null);
 assert.equal(writeActionsEnabled({ role: "employee", token: "pin-session" }), false);
 
 const snap = parseSnapshot({

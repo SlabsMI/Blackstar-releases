@@ -1,5 +1,5 @@
 import {
-  WEB_APP_URL, SEP, typedDigits, matchEmployee, signInError, parseSnapshot,
+  WEB_APP_URL, SEP, typedDigits, matchEmployee, findRosterPerson, signInError, parseSnapshot, normalizeNumber,
   visibleTools, statusLabel, isMine, isBroken, isWarehouse, showCheckedOut, displayJobsite, stockLabel, assignedUnit, jobsiteError,
   checkoutPayload, returnPayload, logPayload, envelope, todaySheetDate, localIsoDate, requestFormError,
   visibleForemanRequests, requestDisplayStatus, requestChipKind, requestItemTone, requestCountSummary, requestItemNote, orderWarehouseNote, canonicalRequestStatus,
@@ -86,7 +86,15 @@ async function apiGet(action) {
     throw error;
   }
   if (!response.ok) throw new Error(`Warehouse returned ${response.status}`);
-  return response.json();
+  return readJson(response);
+}
+
+async function readJson(response) {
+  try {
+    return await response.json();
+  } catch {
+    throw new Error("The warehouse returned something that was not JSON.");
+  }
 }
 async function apiPost(action, payload, session) {
   let response;
@@ -102,7 +110,7 @@ async function apiPost(action, payload, session) {
     throw error;
   }
   if (!response.ok) throw new Error(`Warehouse returned ${response.status}`);
-  const data = await response.json();
+  const data = await readJson(response);
   if (data && data.ok === false && !data.needsPin) throw new Error(data.error || "The warehouse rejected that.");
   return data;
 }
@@ -113,7 +121,7 @@ function applyPull(data) {
   state.snapshot = snap;
   localStorage.setItem("blackstar.pull", JSON.stringify(data));
   if (state.session) {
-    const person = snap.roster.find((row) => row.number === state.session.number);
+    const person = findRosterPerson(snap.roster, state.session.number);
     if (!person || !person.active) {
       saveSession(null);
       resetSignedOutState();
@@ -182,6 +190,7 @@ async function refresh() {
     const data = await apiGet("pull");
     if (!shouldApplyRefresh(epoch, state.saveEpoch) || seq !== state.refreshSeq || state.busy) return;
     applyPull(data);
+    state.banner = "";
     if (!shouldApplyRefresh(epoch, state.saveEpoch) || seq !== state.refreshSeq || state.busy) return;
     if (writeActionsEnabled(state.session)) {
       try {
@@ -276,6 +285,7 @@ function renderSignIn() {
     <p class="muted">${state.snapshot ? "Enter your employee number." : "Syncing the roster…"}</p>
     <div class="digits">${shown || "–––"}</div>
     ${state.error ? `<p class="danger">${esc(state.error)}</p>` : ""}
+    ${state.banner ? `<p class="danger">${esc(state.banner)}</p>` : ""}
     ${keypad("digits")}
     <button class="primary" data-act="signin" ${shown && state.snapshot ? "" : "disabled"}>Sign In</button>
   </section>`;
@@ -295,6 +305,7 @@ function renderPin() {
     <div class="digits pin">${shown ? "•".repeat(shown.length) : "––––"}</div>
     <p class="help">Choose a 4-digit PIN. If an admin clears your PIN, you set a new one the next time you sign in.</p>
     ${state.error ? `<p class="danger">${esc(state.error)}</p>` : ""}
+    ${state.banner ? `<p class="danger">${esc(state.banner)}</p>` : ""}
     ${keypad("pin")}
     <button class="primary" data-act="pin-next" ${shown.length === 4 && !state.pinBusy ? "" : "disabled"}>${
       state.pinBusy ? "Checking..." : creating && !state.confirming ? "Continue" : creating ? "Save PIN" : "Sign In"
@@ -652,6 +663,7 @@ function sheetHtml() {
   const sheet = state.sheet;
   if (!sheet) return "";
   if (sheet.kind === "checkout") {
+    if (!sheet.tool) return "";
     const jobs = state.snapshot?.jobsites || [];
     return `<div class="sheet"><form class="panel" data-form="checkout">
       <h2>${esc(sheet.tool.toolName)}</h2>
@@ -665,6 +677,7 @@ function sheetHtml() {
     </form></div>`;
   }
   if (sheet.kind === "use") {
+    if (!sheet.item) return "";
     const jobs = state.snapshot?.jobsites || [];
     return `<div class="sheet"><form class="panel" data-form="use">
       <h2>${esc(sheet.item.name)}</h2>
@@ -954,7 +967,7 @@ async function finishPin() {
     }
     const role = sessionRole(data, state.pending.role);
     saveSession({
-      number: data.employeeNumber || data.number || state.pending.number,
+      number: normalizeNumber(data.employeeNumber || data.number || state.pending.number) || state.pending.number,
       name: data.employeeName || data.name || state.pending.name,
       role,
       isForeman: role === "foreman" || role === "manager",
@@ -1822,7 +1835,7 @@ if (cached) {
   try { applyPull(cached); } catch { /* ignore a stale cache */ }
 }
 if (state.session && !state.session.token) {
-  const person = (state.snapshot?.roster || []).find((row) => row.number === state.session.number);
+  const person = findRosterPerson(state.snapshot?.roster, state.session.number);
   saveSession(null);
   if (person?.active) {
     state.pending = person;

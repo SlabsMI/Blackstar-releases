@@ -26,6 +26,12 @@ export function signInError(result) {
   return INVALID;
 }
 
+export function findRosterPerson(roster, raw) {
+  const number = normalizeNumber(raw);
+  if (!number) return null;
+  return (roster || []).find((person) => normalizeNumber(person.number) === number) || null;
+}
+
 export function matchEmployee(roster, raw) {
   const number = normalizeNumber(raw);
   if (!number) return { ok: false, reason: "empty" };
