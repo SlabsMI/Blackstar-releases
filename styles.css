@@ -56,7 +56,8 @@ body { padding-top: var(--safe-top); }
 button, input, select { font: inherit; }
 button { cursor: pointer; }
 #app { height: 100dvh; min-height: 100dvh; max-width: 100%; display: flex; flex-direction: column; overflow-x: hidden; }
-.screen { padding: 12px 20px 24px; display: flex; flex-direction: column; gap: 14px; }
+.screen { padding: 12px 20px 24px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.screen h1 { overflow-wrap: anywhere; }
 .toprow { display: flex; justify-content: space-between; }
 .iconbtn, .textbtn {
   border: 0; background: transparent; color: var(--gold-title); font-weight: 700; min-height: 44px; min-width: 44px;
@@ -242,7 +243,7 @@ dialog::backdrop { background: rgba(15, 23, 42, 0.35); }
   padding: 2px;
 }
 .cert-row .logo-tile img { width: 100%; height: 100%; object-fit: contain; display: block; }
-.cert-row strong { font-size: 16px; font-weight: 650; }
+.cert-row strong { font-size: 16px; font-weight: 650; overflow-wrap: anywhere; min-width: 0; }
 .cert-row .mark { margin-left: auto; font-size: 12px; font-weight: 700; color: var(--good); }
 .cert-row.needed strong { color: var(--muted); }
 .cert-row.needed .mark { color: var(--muted); font-weight: 600; }
@@ -259,14 +260,14 @@ dialog::backdrop { background: rgba(15, 23, 42, 0.35); }
 .lb-count { font-weight: 800; color: var(--strong); font-size: 14px; }
 .lb-bar { height: 8px; background: var(--track); border-radius: 99px; overflow: hidden; margin: 6px 0; }
 .lb-bar span { display: block; height: 100%; background: var(--gold); }
-.lb-badges { display: flex; gap: 4px; }
+.lb-badges { display: flex; flex-wrap: wrap; gap: 4px; }
 .lb-badge {
   width: 28px; height: 28px; box-sizing: border-box; background: #fff; border: 1px solid #000; border-radius: 4px;
   display: flex; align-items: center; justify-content: center; padding: 2px;
 }
 .lb-badge img { width: 100%; height: 100%; object-fit: contain; }
 .lb-badge img.needed { filter: grayscale(1); opacity: 0.45; }
-.crew-name { margin: 0 16px; font-size: 22px; }
+.crew-name { margin: 0 16px; font-size: 22px; overflow-wrap: anywhere; }
 .crew-number { padding: 2px 16px 0; }
 .lb-score { margin: 8px 16px 0; font-size: 32px; font-weight: 800; color: var(--strong); line-height: 1; }
 .crew-bar { margin: 8px 16px 12px; }
@@ -298,7 +299,7 @@ dialog::backdrop { background: rgba(15, 23, 42, 0.35); }
 .scan-queue-item:first-of-type, .scan-batch-item:first-of-type { border-top: 0; }
 .scan-batch-head { display: flex; align-items: flex-start; gap: 8px; }
 .scan-queue-item .grow, .scan-batch-item .grow { flex: 1; min-width: 0; }
-.scan-queue-item strong, .scan-batch-item strong { display: block; font-size: 14px; }
+.scan-queue-item strong, .scan-batch-item strong { display: block; font-size: 14px; overflow-wrap: anywhere; }
 .scan-queue-item small, .scan-batch-item small { display: block; color: var(--muted); font-size: 12px; }
 .scan-batch-item label { display: block; margin: 6px 0 4px; }
 .sheet .panel .scan-batch-item .field { width: 100%; margin: 0; }
@@ -308,5 +309,5 @@ dialog::backdrop { background: rgba(15, 23, 42, 0.35); }
   width: 100%; text-align: left; border: 1px solid var(--line); border-left: 3px solid var(--gold);
   background: var(--raised); color: var(--ink); border-radius: 12px; padding: 12px 14px; min-height: 64px;
 }
-.size-choice strong { display: block; font-size: 20px; line-height: 1.2; }
-.size-choice small { display: block; color: var(--muted); margin-top: 2px; }
+.size-choice strong { display: block; font-size: 20px; line-height: 1.2; overflow-wrap: anywhere; }
+.size-choice small { display: block; color: var(--muted); margin-top: 2px; overflow-wrap: anywhere; }

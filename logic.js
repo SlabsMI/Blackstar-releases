@@ -26,6 +26,12 @@ export function signInError(result) {
   return INVALID;
 }
 
+export function findRosterPerson(roster, raw) {
+  const number = normalizeNumber(raw);
+  if (!number) return null;
+  return (roster || []).find((person) => normalizeNumber(person.number) === number) || null;
+}
+
 export function matchEmployee(roster, raw) {
   const number = normalizeNumber(raw);
   if (!number) return { ok: false, reason: "empty" };
@@ -303,29 +309,6 @@ export function scanLogJobsiteValue(fields) {
   return String((fields?.custom || "").trim() || fields?.jobsite || "").trim();
 }
 
-export function scanLogSheet(item) {
-  return {
-    kind: "scan-log",
-    item,
-    mode: "in",
-    qty: "1",
-    jobsite: "",
-    custom: "",
-    note: "",
-    error: "",
-    focusQty: true,
-  };
-}
-
-export function scanLogError(fields, session) {
-  const qty = Number(fields?.qty);
-  if (!qty || qty <= 0) return "Enter a quantity greater than zero.";
-  const site = scanLogJobsiteValue(fields);
-  if (scanLogJobsiteRequired(fields?.mode, session)) return jobsiteError(site);
-  if (site) return jobsiteError(site);
-  return null;
-}
-
 export function scanLogPayload(item, qty, mode, jobsite, employeeName, userNote, date, session) {
   const unit = assignedUnit(item.unit) || item.unit;
   const base = `Unit: ${unit}`;
@@ -339,10 +322,6 @@ export function scanLogPayload(item, qty, mode, jobsite, employeeName, userNote,
     notes: extra ? `${base}${SEP}${extra}` : base,
     date,
   };
-}
-
-export function afterScanLogSave(scanNext) {
-  return scanNext ? { kind: "scan", error: "", cameraError: "", batch: emptyScanBatch() } : null;
 }
 
 export function emptyScanBatch() {
@@ -440,12 +419,6 @@ export function sessionRole(data, fallback) {
   if (data?.isForeman === false || data?.role === "employee") return "employee";
   if (fallback === "manager") return "manager";
   return fallback === "foreman" ? "foreman" : "employee";
-}
-
-export function refreshedAccess(roster, number, token) {
-  const result = matchEmployee(roster, number);
-  if (!result.ok) return null;
-  return { employee: result.employee, token: token || null };
 }
 
 function looksLikeJobsite(raw) {
@@ -862,7 +835,7 @@ export function holdMovedTooFar(startX, startY, x, y) {
 }
 
 export function rankCertLeaderboard(people) {
-  return [...(people || [])].sort((a, b) => {
+  return [...(people || [])].filter(crewProgressVisible).sort((a, b) => {
     const earned = (person) => (person.certs || []).filter((cert) => cert.earned).length;
     const diff = earned(b) - earned(a);
     if (diff) return diff;
@@ -877,6 +850,13 @@ export function rankCertLeaderboard(people) {
   }));
 }
 
+const CREW_PROGRESS_HIDDEN = new Set(["3", "4", "6", "10"]);
+
+export function crewProgressVisible(person) {
+  const digits = String(person?.number || "").replace(/\D/g, "").replace(/^0+/, "") || "";
+  return !CREW_PROGRESS_HIDDEN.has(digits);
+}
+
 export function parseLeaderboard(data) {
   if (!data || data.ok === false) {
     return { people: [], error: "Couldn't load crew progress." };
@@ -888,7 +868,7 @@ export function parseLeaderboard(data) {
       name: String(item.name || "").trim(),
       earned: item.earned === true,
     })).filter((item) => item.name),
-  })).filter((person) => person.name);
+  })).filter((person) => person.name && crewProgressVisible(person));
   return { people, error: "" };
 }
 
