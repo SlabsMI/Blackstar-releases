@@ -409,7 +409,7 @@ assert.equal(matchConsumableQr(inventory, "BLACKSTAR:CONSUMABLE:Unknown Item").e
 assert.equal(matchConsumableQr(inventory, "Missing Screws").error, "Item not found in Consumables Inventory");
 assert.equal(matchConsumableQr(inventory, "").error, CONSUMABLE_QR_NOT_FOUND);
 assert.equal(matchConsumableQr(inventory, "BLACKSTAR:TOOL:Tapcons").ok, false);
-assert.equal(CONSUMABLE_QR_GROUPS.length, 21);
+assert.equal(CONSUMABLE_QR_GROUPS.length, 22);
 assert.equal(CONSUMABLE_QR_SINGLES.length, 33);
 assert.equal(CONSUMABLE_QR_GROUPS.some((group) => group.name === "Galvanized Framing Nails"), false);
 assert.equal(CONSUMABLE_QR_GROUPS.some((group) => group.name === "Self-Drilling Screws"), false);
@@ -478,7 +478,13 @@ const stickerPayloads = [
   ...CONSUMABLE_QR_GROUPS.map((group) => `BLACKSTAR:CONSUMABLE-GROUP:${group.name}`),
   ...CONSUMABLE_QR_SINGLES.map((item) => item.payload),
 ];
-assert.equal(stickerPayloads.length, 54);
+assert.equal(stickerPayloads.length, 55);
+assert.equal(parseConsumableGroupQr("BLACKSTAR:CONSUMABLE-GROUP:Phillips/Torx Bits"), "Phillips/Torx Bits");
+assert.deepEqual(findConsumableQrGroup("Phillips/Torx Bits").members, ["Phillips #2 Screwdriver Bit", "Phillips #3 Screwdriver Bit", "T-10 Screwdriver Bit", "T-15 Screwdriver Bit", "T-20 Screwdriver Bit", "T-25 Screwdriver Bit"]);
+assert.deepEqual(
+  resolveConsumableScan(stickerInventory, "BLACKSTAR:CONSUMABLE-GROUP:Phillips/Torx Bits").members.map((item) => consumableSizeLabel(item.name, "Phillips/Torx Bits")),
+  ["Phillips #2 Screwdriver Bit", "Phillips #3 Screwdriver Bit", "T-10 Screwdriver Bit", "T-15 Screwdriver Bit", "T-20 Screwdriver Bit", "T-25 Screwdriver Bit"],
+);
 stickerPayloads.forEach((payload) => {
   const resolved = resolveConsumableScan(stickerInventory, payload);
   assert.equal(resolved.ok, true, payload);
