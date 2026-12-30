@@ -467,7 +467,8 @@ assert.equal(findConsumableQrGroup("Miter/Table Saw Blades").name, "Miter/Table 
 assert.equal(findConsumableQrGroup("Circular Saw Blades").members.length, 2);
 assert.equal(findConsumableQrGroup("Hammer Drill Bits").members.includes('1/8" Drill Bit'), false);
 assert.equal(findConsumableQrGroup("Drill Bits").members.includes('3/16" x 6" SDS Bit'), false);
-assert.equal(findConsumableQrGroup("Drill Bits").members.length, 20);
+assert.equal(findConsumableQrGroup("Drill Bits").members.length, 17);
+assert.equal(findConsumableQrGroup("Drill Bits").members.some((name) => name.includes("Long Drill Bit")), false);
 const stickerInventory = [
   ...CONSUMABLE_QR_GROUPS.flatMap((group) => group.members),
   ...CONSUMABLE_QR_GROUP_ALIASES.flatMap((group) => group.members),
@@ -492,7 +493,8 @@ stickerPayloads.forEach((payload) => {
 });
 assert.deepEqual(resolveConsumableScan(stickerInventory, "BLACKSTAR:CONSUMABLE-GROUP:Hammer Drill Bits").members.map((item) => item.name), ['3/16" x 6" SDS Bit', '1/4" x 6" SDS Bit']);
 assert.equal(consumableSizeLabel('3/16" x 6" SDS Bit', "Hammer Drill Bits"), '3/16" x 6" SDS Bit');
-assert.equal(consumableSizeLabel('1/2" x 18" Long Drill Bit', "Drill Bits"), '1/2" x 18" Long Drill Bit');
+assert.equal(consumableSizeLabel('3/4" Drill Bit', "Drill Bits"), '3/4" Drill Bit');
+assert.equal(resolveConsumableScan(stickerInventory, "BLACKSTAR:CONSUMABLE-GROUP:Drill Bits").members.length, 17);
 assert.equal(consumableSizeLabel('3/16" Snap Toggles', "Snap Toggles"), '3/16"');
 assert.equal(resolveConsumableScan(stickerInventory, 'BLACKSTAR:CONSUMABLE:1" Lead Pins').item.name, '1" Lead Pins');
 assert.equal(scanLogPayload(resolveConsumableScan(stickerInventory, 'BLACKSTAR:CONSUMABLE:1" Lead Pins').item, 1, "out", "Quincy St", "Andy Kreps", "", "12/30/2026", { role: "foreman", isForeman: true, token: "foreman-session" }).item, '1" Lead Pins');

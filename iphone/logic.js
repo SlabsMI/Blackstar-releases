@@ -230,7 +230,7 @@ export const CONSUMABLE_QR_GROUPS = [
   { name: "Miter/Table Saw Blades", members: ["8 1/4\" 40T Saw Blade", "8 1/4\" 60T Saw Blade", "10\" 40T Saw Blade", "10\" 60T Saw Blade", "10\" 80T Saw Blade", "10\" 100T Saw Blade", "12\" 40T Saw Blade", "12\" 44T Saw Blade", "12\" 60T Saw Blade", "12\" 80T Saw Blade", "12\" 100T Saw Blade"] },
   { name: "Jig Saw Blades", members: ["Clean For Wood Jig Saw Blades", "Speed For Wood Jig Saw Blades", "Basic For Wood Jig Saw Blades", "Downward Cut For Wood Jig Saw Blades", "Thin Metal Jig Saw Blades", "Medium Metal Jig Saw Blades"] },
   { name: "Hammer Drill Bits", members: ["3/16\" x 6\" SDS Bit", "1/4\" x 6\" SDS Bit"] },
-  { name: "Drill Bits", members: ["1/8\" Drill Bit", "9/64\" Drill Bit", "5/32\" Drill Bit", "11/64\" Drill Bit", "3/16\" Drill Bit", "7/32\" Drill Bit", "15/64\" Drill Bit", "1/4\" Drill Bit", "17/64\" Drill Bit", "9/32\" Drill Bit", "19/64\" Drill Bit", "5/16\" Drill Bit", "21/64\" Drill Bit", "23/64\" Drill Bit", "3/8\" Drill Bit", "1/2\" Drill Bit", "3/4\" Drill Bit", "1/2\" x 12\" Long Drill Bit", "1/2\" x 18\" Long Drill Bit", "3/8\" x 12\" Long Drill Bit"] },
+  { name: "Drill Bits", members: ["1/8\" Drill Bit", "9/64\" Drill Bit", "5/32\" Drill Bit", "11/64\" Drill Bit", "3/16\" Drill Bit", "7/32\" Drill Bit", "15/64\" Drill Bit", "1/4\" Drill Bit", "17/64\" Drill Bit", "9/32\" Drill Bit", "19/64\" Drill Bit", "5/16\" Drill Bit", "21/64\" Drill Bit", "23/64\" Drill Bit", "3/8\" Drill Bit", "1/2\" Drill Bit", "3/4\" Drill Bit"] },
 ];
 
 export const CONSUMABLE_QR_SINGLES = [
