@@ -824,6 +824,12 @@ export function parseMoney(raw) {
   return negative ? -value : value;
 }
 
+export function reportNameMatches(name, query) {
+  const needle = String(query || "").trim().toLowerCase();
+  if (!needle) return true;
+  return String(name || "").toLowerCase().includes(needle);
+}
+
 export function formatMoney(value) {
   const amount = Number(value) || 0;
   const sign = amount < 0 ? "-" : "";

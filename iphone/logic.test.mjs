@@ -93,6 +93,7 @@ import {
   currentJobNames,
   jobsiteReport,
   costSummaryReport,
+  reportNameMatches,
   editLogPayload,
   editLogError,
   logDateInput,
@@ -746,5 +747,9 @@ assert.equal(costs.groups.find((group) => group.status === "Active").rows.some((
 assert.equal(costs.groups.find((group) => group.status === "Completed").rows.some((row) => row.name === "Grand Vin"), true);
 assert.equal(costs.employees.some((row) => row.name === "No employee recorded"), true);
 assert.equal(costs.employees.some((row) => row.name === "(Unassigned)"), false);
+assert.equal(reportNameMatches("Muskegon Midtown", "mus"), true);
+assert.equal(reportNameMatches("Andy Kreps", "MUS"), false);
+assert.equal(reportNameMatches("Mark Van Schagen", "van"), true);
+assert.equal(reportNameMatches("Quincy St", ""), true);
 
 console.log("web logic tests passed");

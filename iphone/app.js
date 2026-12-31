@@ -11,7 +11,7 @@ import {
   scanCameraSheet, addScanQueueItem, removeScanQueueItem, preserveScanBatch, scanBatchSheet, scanBatchError, scanBatchPayloads,
   snapshotVersion, isUnchangedPull, nextAutoSyncDelay, applyWriteSnapshot, failedBatchResults, batchFailureMessage,
   optimisticToolPull, optimisticConsumableLogPull, optimisticLogEditPull, AUTO_SYNC_MS,
-  jobsiteReport, costSummaryReport, completedJobDetail, formatMoney, consumableLogCost,
+  jobsiteReport, costSummaryReport, completedJobDetail, formatMoney, consumableLogCost, reportNameMatches,
 } from "./logic.js?v=1.0.41";
 
 const VERSION = "1.0.41";
@@ -60,6 +60,7 @@ const state = {
   reportCostView: "jobsite",
   reportCompleted: "",
   reportQuery: "",
+  reportCostQuery: "",
   reportSort: "spend",
   reportToolsOpen: false,
   reportLogOpen: false,
@@ -223,6 +224,7 @@ function resetSignedOutState() {
   state.reportCostView = "jobsite";
   state.reportCompleted = "";
   state.reportQuery = "";
+  state.reportCostQuery = "";
   state.reportSort = "spend";
   state.reportToolsOpen = false;
   state.reportLogOpen = false;
@@ -797,12 +799,27 @@ function jobDetailCards(job) {
 function costSummaryCards() {
   const report = costSummaryReport(state.snapshot || {}, { today: localIsoDate() });
   const share = (value) => `${Math.round((value || 0) * 100)}%`;
+  const query = state.reportCostQuery;
+  const searching = Boolean(String(query || "").trim());
+  const employeeRows = report.employees.filter((row) => reportNameMatches(row.name, query));
+  const groups = report.groups.map((group) => {
+    const rows = group.rows.filter((row) => reportNameMatches(row.name, query));
+    return { ...group, rows, subtotal: rows.reduce((sum, row) => sum + row.total, 0) };
+  }).filter((group) => group.rows.length);
+  const shown = state.reportCostView === "employee" ? employeeRows.length : groups.reduce((sum, group) => sum + group.rows.length, 0);
+  const total = state.reportCostView === "employee" ? report.employees.length : report.groups.reduce((sum, group) => sum + group.rows.length, 0);
+  const matchTotal = state.reportCostView === "employee"
+    ? employeeRows.reduce((sum, row) => sum + row.total, 0)
+    : groups.reduce((sum, group) => sum + group.subtotal, 0);
   const body = state.reportCostView === "employee"
-    ? report.employees.map((row) => `<article class="card"><div class="grow"><strong>${esc(row.name)}</strong><small>${esc(formatMoney(row.december))} in December · ${share(row.share)} of total</small></div><b>${esc(formatMoney(row.total))}</b></article>`).join("")
-    : report.groups.map((group) => `<h3 class="report-label">${esc(group.status === "Other charges" ? "Other charges" : `${group.status} jobsites`)}</h3>${group.rows.map((row) => `<article class="card"><div class="grow"><strong>${esc(row.name)}</strong><small>${esc(row.status)} · ${row.entries} entries · ${esc(formatMoney(row.december))} in December · ${share(row.share)}</small></div><b>${esc(formatMoney(row.total))}</b></article>`).join("")}<p class="report-total"><span>${esc(group.status)} subtotal</span><b>${esc(formatMoney(group.subtotal))}</b></p>`).join("") + `<p class="report-total"><span>Grand total</span><b>${esc(formatMoney(report.grand))}</b></p>`;
-  return `<div class="kpi-grid">${kpiCard("Total spent, all time", formatMoney(report.grand))}${kpiCard("Spent in December", formatMoney(report.december))}${kpiCard("Active jobsites", formatMoney(report.activeSpent))}${kpiCard("Completed jobsites", formatMoney(report.completedSpent), report.otherSpent ? `Other charges ${formatMoney(report.otherSpent)}` : "")}</div>
+    ? employeeRows.map((row) => `<article class="card"><div class="grow"><strong>${esc(row.name)}</strong><small>${esc(formatMoney(row.december))} in December · ${share(row.share)} of total</small></div><b>${esc(formatMoney(row.total))}</b></article>`).join("")
+    : groups.map((group) => `<h3 class="report-label">${esc(group.status === "Other charges" ? "Other charges" : `${group.status} jobsites`)}</h3>${group.rows.map((row) => `<article class="card"><div class="grow"><strong>${esc(row.name)}</strong><small>${esc(row.status)} · ${row.entries} entries · ${esc(formatMoney(row.december))} in December · ${share(row.share)}</small></div><b>${esc(formatMoney(row.total))}</b></article>`).join("")}<p class="report-total"><span>${esc(group.status)} subtotal</span><b>${esc(formatMoney(group.subtotal))}</b></p>`).join("") + (shown ? `<p class="report-total"><span>Grand total</span><b>${esc(formatMoney(report.grand))}</b></p>` : "");
+  return `<div class="report-search"><input class="search" data-costquery value="${esc(query)}" placeholder="${state.reportCostView === "employee" ? "Find an employee" : "Find a jobsite"}">${query ? `<button class="textbtn" type="button" data-act="clear-costquery" aria-label="Clear search">×</button>` : ""}</div>
+    <div class="kpi-grid">${kpiCard("Total spent, all time", formatMoney(report.grand))}${kpiCard("Spent in December", formatMoney(report.december))}${kpiCard("Active jobsites", formatMoney(report.activeSpent))}${kpiCard("Completed jobsites", formatMoney(report.completedSpent), report.otherSpent ? `Other charges ${formatMoney(report.otherSpent)}` : "")}</div>
     <div class="seg"><button type="button" data-costview="jobsite" class="${state.reportCostView === "jobsite" ? "on" : ""}">By jobsite</button><button type="button" data-costview="employee" class="${state.reportCostView === "employee" ? "on" : ""}">By employee</button></div>
-    ${body}
+    <p class="muted past-hint">Showing ${shown} of ${total}</p>
+    ${searching ? `<p class="report-total"><span>Matching subtotal</span><b>${esc(formatMoney(matchTotal))}</b></p>` : ""}
+    ${shown ? body : `<p class="muted" style="padding:0 16px">No matches</p>`}
     <p class="muted past-hint">${report.missing} entries have no price and count as $0.00. Returns show as negative.</p>`;
 }
 
@@ -1331,6 +1348,7 @@ document.addEventListener("click", async (event) => {
   if (event.target.dataset.reportsort) { state.reportSort = event.target.dataset.reportsort; render(); }
   if (act === "report-tools") { state.reportToolsOpen = !state.reportToolsOpen; render(); }
   if (act === "report-log") { state.reportLogOpen = !state.reportLogOpen; render(); }
+  if (act === "clear-costquery") { state.reportCostQuery = ""; render(); }
   if (event.target.dataset.consumableview) { state.consumableView = event.target.dataset.consumableview; state.query = ""; clearSelect(); render(); }
   if (act === "scan-qr") {
     if (state.busy || !canScanConsumableQr(state.session)) return;
@@ -1567,6 +1585,14 @@ document.addEventListener("click", async (event) => {
 });
 
 document.addEventListener("input", (event) => {
+  if (event.target.dataset.costquery != null) {
+    state.reportCostQuery = event.target.value;
+    const start = event.target.selectionStart;
+    render();
+    const again = document.querySelector("[data-costquery]");
+    if (again) { again.focus(); again.setSelectionRange(start, start); }
+    return;
+  }
   if (event.target.dataset.reportquery != null) {
     state.reportQuery = event.target.value;
     const start = event.target.selectionStart;
