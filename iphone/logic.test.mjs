@@ -90,6 +90,9 @@ import {
   normalizeTheme,
   localIsoDate,
   parseConsumablesLog,
+  currentJobNames,
+  jobsiteReport,
+  costSummaryReport,
   editLogPayload,
   editLogError,
   logDateInput,
@@ -698,5 +701,50 @@ assert.equal(batchFailureMessage({ results: [{ index: 1, ok: false, item: "Tapco
 assert.equal(optimisticToolPull({ tracker: [["Tool", "T1", "Warehouse", "", ""]] }, { sheetRow: 1, jobsite: "Quincy St", employee: "Andy Kreps", notes: "Frames" }).tracker[0][2], "Quincy St");
 assert.equal(optimisticConsumableLogPull({ consumablesLog: [] }, { date: "12/31/2026", item: "Tapcons", jobsite: "Quincy St", employee: "Andy Kreps", direction: "Out", qty: "1", notes: "Unit: box" }).consumablesLog.length, 1);
 assert.equal(envelope("employeeSaveTool", {}, "foreman-session").token, "");
+
+const reportSnap = parseSnapshot({
+  ok: true,
+  staff: [],
+  currentJobs: [
+    ["Current Jobs"],
+    ["Item", "Muskegon Midtown", "Quincy St", "Total"],
+    ["Total Cost", "$10.00", "$4.00", "$14.00"],
+  ],
+  completedJobs: [["Jobsite", "Total Cost"], ["Grand Vin", "$0.00"]],
+  consumables: [
+    ["Item", "Unit", "", "", "", "", "On Hand", "", "", "Price per Unit"],
+    ["FASTENERS", "", "", "", "", "", "", "", "", ""],
+    ["Tapcons", "", "", "", "", "", "", "", "", ""],
+    ['1/4 x 1 3/4" Tapcons', "box", "", "", "", "", "2", "", "", "$55.00"],
+  ],
+  consumablesLog: [
+    ["Date", "Item", "Jobsite", "Employee", "Direction", "Qty", "Unit", "Notes", "Line Cost"],
+    ["", "", "", "", "", "", "", "", ""],
+    ["12/29/2026", '1/4 x 1 3/4" Tapcons', "Muskegon Midtown", "Andy Kreps", "Out", "1", "box", "", "$55.00"],
+    ["12/02/2026", '1/4 x 1 3/4" Tapcons', "Quincy St", "", "Returned", "1", "box", "", ""],
+    ["12/30/2026", "Cedar Shims", "Grand Vin", "Mark Van Schagen", "Out", "2", "bundles", "", ""],
+  ],
+  costSummary: [
+    ["Grand Total Net Cost", "$59.00", "", "Logged Entries Missing Price", "1"],
+    ["Jobsite", "Net Cost", "", "Employee", "Net Cost"],
+    ["Muskegon Midtown", "$55.00", "", "Andy Kreps", "$55.00"],
+    ["Quincy St", "$4.00", "", "(Unassigned)", "$4.00"],
+    ["Grand Vin", "$0.00", "", "Mark Van Schagen", "$0.00"],
+  ],
+  tracker: [["Tool Name", "Tool Code", "Jobsite", "Employee"], ["Saw", "S1", "Quincy St", "Andy Kreps"]],
+});
+assert.equal(reportSnap.consumablesLog.find((row) => row.jobsite === "Muskegon Midtown").lineCost, "$55.00");
+assert.equal(reportSnap.consumables.find((row) => row.name === '1/4 x 1 3/4" Tapcons').price, "$55.00");
+assert.deepEqual(currentJobNames(reportSnap.currentJobs), ["Muskegon Midtown", "Quincy St"]);
+const activeReport = jobsiteReport(reportSnap, { today: "2026-12-31" });
+assert.equal(activeReport.activeCount, 2);
+assert.equal(activeReport.jobs.find((job) => job.name === "Quincy St").toolsOnSite, 1);
+assert.equal(activeReport.jobs.find((job) => job.name === "Quincy St").total, -55);
+assert.equal(activeReport.jobs.find((job) => job.name === "Muskegon Midtown").december, 55);
+const costs = costSummaryReport(reportSnap, { today: "2026-12-31" });
+assert.equal(costs.groups.find((group) => group.status === "Active").rows.some((row) => row.name === "Quincy St"), true);
+assert.equal(costs.groups.find((group) => group.status === "Completed").rows.some((row) => row.name === "Grand Vin"), true);
+assert.equal(costs.employees.some((row) => row.name === "No employee recorded"), true);
+assert.equal(costs.employees.some((row) => row.name === "(Unassigned)"), false);
 
 console.log("web logic tests passed");

@@ -11,6 +11,7 @@ import {
   scanCameraSheet, addScanQueueItem, removeScanQueueItem, preserveScanBatch, scanBatchSheet, scanBatchError, scanBatchPayloads,
   snapshotVersion, isUnchangedPull, nextAutoSyncDelay, applyWriteSnapshot, failedBatchResults, batchFailureMessage,
   optimisticToolPull, optimisticConsumableLogPull, optimisticLogEditPull, AUTO_SYNC_MS,
+  jobsiteReport, costSummaryReport, completedJobDetail, formatMoney, consumableLogCost,
 } from "./logic.js?v=1.0.41";
 
 const VERSION = "1.0.41";
@@ -54,6 +55,14 @@ const state = {
   selectedItems: [],
   theme: "light",
   consumableView: "inventory",
+  reportTab: "active",
+  reportJob: "",
+  reportCostView: "jobsite",
+  reportCompleted: "",
+  reportQuery: "",
+  reportSort: "spend",
+  reportToolsOpen: false,
+  reportLogOpen: false,
 };
 
 function applyTheme(theme) {
@@ -176,6 +185,7 @@ function applyPull(data) {
     }
     saveSession({ ...state.session, name: person.name, role: person.role, isForeman: person.role === "foreman" || person.role === "manager", isManager: person.role === "manager", token });
     if (state.tab === "requests" && !writeActionsEnabled(state.session)) state.tab = "tools";
+    if (state.tab === "reports" && !canSeeReports(state.session)) state.tab = "tools";
     if (!writeActionsEnabled(state.session)) {
       state.selectMode = "";
       state.selectedTools = [];
@@ -208,6 +218,14 @@ function resetSignedOutState() {
   state.banner = "";
   state.toast = "";
   state.consumableView = "inventory";
+  state.reportTab = "active";
+  state.reportJob = "";
+  state.reportCostView = "jobsite";
+  state.reportCompleted = "";
+  state.reportQuery = "";
+  state.reportSort = "spend";
+  state.reportToolsOpen = false;
+  state.reportLogOpen = false;
   state.draft = { jobsite: "", custom: "", date: "", method: "Pickup", notes: "", items: [] };
   stopScanner();
 }
@@ -713,11 +731,113 @@ function requestDetail(id) {
   </div>`;
 }
 
+function canSeeReports(session) {
+  return session?.role === "manager" || session?.isManager === true;
+}
+
+function kpiCard(label, value, note) {
+  return `<article class="kpi"><span>${esc(label)}</span><strong>${esc(value)}</strong>${note ? `<small>${esc(note)}</small>` : ""}</article>`;
+}
+
+function reportTabs() {
+  const tabs = [["active", "Active Jobsites"], ["costs", "Cost Summary"], ["completed", "Completed Jobs"], ["breakdown", "Cost Breakdown"]];
+  return `<div class="seg report-tabs">${tabs.map(([id, label]) => `<button type="button" data-reporttab="${id}" class="${state.reportTab === id ? "on" : ""}">${label}</button>`).join("")}</div>`;
+}
+
+function reportCards() {
+  if (!canSeeReports(state.session)) return `<p class="muted" style="padding:16px">Jobsite Reports are for managers.</p>`;
+  if (state.reportTab === "costs") return reportTabs() + costSummaryCards();
+  if (state.reportTab === "completed") return reportTabs() + completedJobCards();
+  if (state.reportTab === "breakdown") return reportTabs() + costBreakdownCards();
+  return reportTabs() + activeJobsiteCards();
+}
+
+function activeJobsiteCards() {
+  const report = jobsiteReport(state.snapshot || {}, { today: localIsoDate(), query: state.reportQuery, sort: state.reportSort });
+  if (state.reportJob) return jobDetailCards(report.jobs.find((job) => job.name === state.reportJob) || jobsiteReport(state.snapshot || {}, { today: localIsoDate() }).jobs.find((job) => job.name === state.reportJob));
+  const rows = report.jobs.filter((job) => job.activity.length).map((job) => `<button class="report-row" type="button" data-reportjob="${esc(job.name)}">
+      <span><strong>${esc(job.name)}</strong><small>${job.itemsUsed} items · ${job.toolsOnSite} tools${job.lastActivity ? ` · ${esc(job.lastActivity)}` : ""}</small>${job.returned || job.unpriced ? `<small>${[job.returned ? "Includes returns" : "", job.unpriced ? "Some items have no price" : ""].filter(Boolean).join(" · ")}</small>` : ""}</span>
+      <span class="report-amt"><b>${esc(formatMoney(job.total))}</b><small>${esc(formatMoney(job.december))} in December</small></span>
+    </button>`).join("");
+  return `<div class="kpi-grid">${kpiCard("Total spent on active jobsites", formatMoney(report.totalSpent))}${kpiCard("Spent in December", formatMoney(report.decemberSpent))}</div>
+    <input class="search" data-reportquery value="${esc(state.reportQuery)}" placeholder="Find a jobsite">
+    <div class="seg"><button type="button" data-reportsort="spend" class="${state.reportSort === "spend" ? "on" : ""}">Highest spend</button><button type="button" data-reportsort="recent" class="${state.reportSort === "recent" ? "on" : ""}">Recent</button><button type="button" data-reportsort="name" class="${state.reportSort === "name" ? "on" : ""}">Name</button></div>
+    ${rows || `<p class="muted" style="padding:0 16px">No active jobsites match.</p>`}
+    <p class="report-total"><span>Total</span><b>${esc(formatMoney(report.totalSpent))}</b></p>
+    ${report.emptyJobs.length ? `<p class="muted past-hint">No consumables logged yet: ${esc(report.emptyJobs.join(", "))}</p>` : ""}`;
+}
+
+function jobDetailCards(job) {
+  if (!job) return `<button class="textbtn" data-act="report-back">Back</button><p class="muted" style="padding:16px">Jobsite not found.</p>`;
+  const max = Math.max(...job.categories.map((row) => Math.abs(row.cost)), 1);
+  const catalog = new Map((state.snapshot?.consumables || []).map((item) => [item.name.toLowerCase(), item]));
+  return `<button class="textbtn" data-act="report-back">Back</button>
+    <div class="report-head"><h2>${esc(job.name)}</h2><span class="chip good">Active</span></div>
+    <p class="report-hero">${esc(formatMoney(job.total))}</p>
+    <div class="fact-grid">
+      <div><span>Spent in December</span><b>${esc(formatMoney(job.december))}</b></div>
+      <div><span>Items used</span><b>${job.itemsUsed}</b></div>
+      <div><span>Tools on site</span><b>${job.toolsOnSite}</b></div>
+      <div><span>Last activity</span><b>${esc(job.lastActivity || "None")}</b></div>
+    </div>
+    <h3 class="report-label">Where the money went</h3>
+    ${job.categories.map((row) => `<div class="bar-row"><span>${esc(row.label)}</span><i style="width:${Math.max(8, Math.round(Math.abs(row.cost) / max * 100))}%"></i><b>${esc(formatMoney(row.cost))}</b></div>`).join("") || `<p class="muted past-hint">No priced items yet.</p>`}
+    <h3 class="report-label">Items used</h3>
+    ${job.items.map((item) => `<article class="card"><div class="grow"><strong>${esc(item.name)}</strong><small>${esc(formatQuantity(item.qty))}${item.unit ? ` ${esc(item.unit)}` : ""}</small></div><b>${item.unpriced && !item.cost ? "No price" : esc(formatMoney(item.cost))}</b></article>`).join("") || `<p class="muted past-hint">No items used yet.</p>`}
+    <button class="report-row" type="button" data-act="report-tools"><span><strong>Tools on site (${job.toolsOnSite})</strong></span></button>
+    ${state.reportToolsOpen ? job.tools.map((tool) => `<article class="tool-card"><strong>${esc(tool.toolName)}</strong><small>${esc(tool.toolCode)}${tool.employee ? ` · ${esc(tool.employee)}` : ""}</small><div class="tool-actions">${isMine(tool, state.session.name) ? `<button class="compact" data-act="return" data-id="${esc(tool.id)}">Return</button><button class="compact move" data-act="checkout" data-id="${esc(tool.id)}">Move</button>` : `<button class="compact" data-act="checkout" data-id="${esc(tool.id)}">Check Out</button>`}</div></article>`).join("") : ""}
+    <button class="report-row" type="button" data-act="report-log"><span><strong>Consumables log (${job.activity.length})</strong></span></button>
+    <h3 class="report-label">Activity</h3>
+    ${job.activity.map((entry) => {
+      const priced = consumableLogCost(entry, catalog);
+      return `<article class="card log-card"><div class="grow"><strong>${esc(entry.item)}</strong><small>${esc(entry.date)} · ${esc(entry.employee || "No employee recorded")} · ${esc(entry.direction)} · ${esc(entry.qty)}${entry.unit ? ` ${esc(entry.unit)}` : ""}</small>${entry.notes ? `<small>${esc(entry.notes)}</small>` : ""}</div><b>${priced.priced ? esc(formatMoney(priced.cost)) : "No price"}</b></article>`;
+    }).join("") || `<p class="muted past-hint">No consumables logged yet.</p>`}`;
+}
+
+function costSummaryCards() {
+  const report = costSummaryReport(state.snapshot || {}, { today: localIsoDate() });
+  const share = (value) => `${Math.round((value || 0) * 100)}%`;
+  const body = state.reportCostView === "employee"
+    ? report.employees.map((row) => `<article class="card"><div class="grow"><strong>${esc(row.name)}</strong><small>${esc(formatMoney(row.december))} in December · ${share(row.share)} of total</small></div><b>${esc(formatMoney(row.total))}</b></article>`).join("")
+    : report.groups.map((group) => `<h3 class="report-label">${esc(group.status === "Other charges" ? "Other charges" : `${group.status} jobsites`)}</h3>${group.rows.map((row) => `<article class="card"><div class="grow"><strong>${esc(row.name)}</strong><small>${esc(row.status)} · ${row.entries} entries · ${esc(formatMoney(row.december))} in December · ${share(row.share)}</small></div><b>${esc(formatMoney(row.total))}</b></article>`).join("")}<p class="report-total"><span>${esc(group.status)} subtotal</span><b>${esc(formatMoney(group.subtotal))}</b></p>`).join("") + `<p class="report-total"><span>Grand total</span><b>${esc(formatMoney(report.grand))}</b></p>`;
+  return `<div class="kpi-grid">${kpiCard("Total spent, all time", formatMoney(report.grand))}${kpiCard("Spent in December", formatMoney(report.december))}${kpiCard("Active jobsites", formatMoney(report.activeSpent))}${kpiCard("Completed jobsites", formatMoney(report.completedSpent), report.otherSpent ? `Other charges ${formatMoney(report.otherSpent)}` : "")}</div>
+    <div class="seg"><button type="button" data-costview="jobsite" class="${state.reportCostView === "jobsite" ? "on" : ""}">By jobsite</button><button type="button" data-costview="employee" class="${state.reportCostView === "employee" ? "on" : ""}">By employee</button></div>
+    ${body}
+    <p class="muted past-hint">${report.missing} entries have no price and count as $0.00. Returns show as negative.</p>`;
+}
+
+function completedJobCards() {
+  if (state.reportCompleted) {
+    const tab = (state.snapshot?.completedJobTabs || []).find((row) => row.name === state.reportCompleted);
+    const detail = completedJobDetail(tab || { name: state.reportCompleted, grid: [] });
+    return `<button class="textbtn" data-act="report-back">Back</button>
+      <div class="report-head"><h2>${esc(detail.name)}</h2><span class="chip muted">Completed</span></div>
+      <p class="report-hero">${esc(detail.total || "$0.00")}</p>
+      <div class="fact-grid"><div><span>Date started</span><b>${esc(detail.started || "—")}</b></div><div><span>Date ended</span><b>${esc(detail.ended || "—")}</b></div><div><span>Date moved</span><b>${esc(detail.moved || "—")}</b></div></div>
+      <h3 class="report-label">Items</h3>
+      ${detail.items.map((item) => `<article class="card"><div class="grow"><strong>${esc(item.name)}</strong><small>${esc(item.net)} ${esc(item.unit)}</small></div><b>${esc(item.cost || "No price")}</b></article>`).join("") || `<p class="muted past-hint">No items.</p>`}
+      <h3 class="report-label">Log</h3>
+      ${detail.log.map((entry) => `<article class="card log-card"><div class="grow"><strong>${esc(entry.item)}</strong><small>${esc(entry.date)} · ${esc(entry.employee || "No employee recorded")} · ${esc(entry.direction)} · ${esc(entry.qty)}</small></div><b>${esc(entry.cost || "No price")}</b></article>`).join("") || `<p class="muted past-hint">No log entries.</p>`}`;
+  }
+  const rows = (state.snapshot?.completedJobs || []).filter((row) => {
+    const name = String(row?.[0] || "").trim();
+    return name && !["jobsite", "completed jobs", "grand total"].includes(name.toLowerCase()) && !name.toLowerCase().startsWith("jobs move");
+  });
+  return rows.map((row) => `<button class="report-row" type="button" data-completed="${esc(row[0])}"><span><strong>${esc(row[0])}</strong><small>${esc(row[2] || row[1] || "")}</small></span><b>${esc(row[4] || "$0.00")}</b></button>`).join("") || `<p class="muted" style="padding:16px">No completed jobs.</p>`;
+}
+
+function costBreakdownCards() {
+  const report = costSummaryReport(state.snapshot || {}, { today: localIsoDate() });
+  const rows = report.groups.flatMap((group) => group.rows);
+  return `<div class="kpi-grid">${kpiCard("Total spent", formatMoney(report.grand))}${kpiCard("Active jobsites", formatMoney(report.activeSpent))}${kpiCard("Completed jobsites", formatMoney(report.completedSpent))}${kpiCard("Other charges", formatMoney(report.otherSpent))}</div>
+    ${rows.map((row) => `<article class="card"><div class="grow"><strong>${esc(row.name)}</strong><small>${esc(row.status)}</small></div><b>${esc(formatMoney(row.total))}</b></article>`).join("")}`;
+}
+
 function renderApp() {
   const session = state.session;
   const write = writeActionsEnabled(session);
   const title = `${session.name}${SEP}#${session.number}${SEP}${session.role === "manager" ? "Manager" : session.role === "foreman" ? "Foreman" : "Employee"}`;
-  const body = state.tab === "tools" ? toolCards() : state.tab === "consumables" ? consumableCards() : state.tab === "certs" ? certCards() : requestCards();
+  const body = state.tab === "tools" ? toolCards() : state.tab === "consumables" ? consumableCards() : state.tab === "certs" ? certCards() : state.tab === "reports" ? reportCards() : requestCards();
   return `<header class="header"><div class="header-row"><div>
       <p class="kicker">BLACKSTAR EMPLOYEES</p>
       <h2>${esc(title)}</h2>
@@ -733,6 +853,7 @@ function renderApp() {
     <button type="button" data-tab="consumables" class="${state.tab === "consumables" ? "on" : ""}">Consumables</button>
     <button type="button" data-tab="certs" class="${state.tab === "certs" ? "on" : ""}">Certs</button>
     ${write ? `<button type="button" data-tab="requests" class="${state.tab === "requests" ? "on" : ""}">Requests<span class="badge">FOREMAN</span></button>` : ""}
+    ${canSeeReports(session) ? `<button type="button" data-tab="reports" class="${state.tab === "reports" ? "on" : ""}">Reports</button>` : ""}
   </nav>`;
 }
 
@@ -1202,6 +1323,14 @@ document.addEventListener("click", async (event) => {
   if (act === "crew-open") { enterCrewDetail(el.dataset.crew || ""); render(); }
   if (act === "crew-back") { enterCrewList(); render(); }
   if (event.target.dataset.tab) { state.tab = event.target.dataset.tab; state.query = ""; clearSelect(); render(); }
+  if (event.target.dataset.reporttab) { state.reportTab = event.target.dataset.reporttab; state.reportJob = ""; state.reportCompleted = ""; render(); }
+  if (event.target.dataset.reportjob) { state.reportJob = event.target.dataset.reportjob; state.reportToolsOpen = false; state.reportLogOpen = false; render(); }
+  if (act === "report-back") { state.reportJob = ""; state.reportCompleted = ""; render(); }
+  if (event.target.dataset.costview) { state.reportCostView = event.target.dataset.costview; render(); }
+  if (event.target.dataset.completed) { state.reportCompleted = event.target.dataset.completed; render(); }
+  if (event.target.dataset.reportsort) { state.reportSort = event.target.dataset.reportsort; render(); }
+  if (act === "report-tools") { state.reportToolsOpen = !state.reportToolsOpen; render(); }
+  if (act === "report-log") { state.reportLogOpen = !state.reportLogOpen; render(); }
   if (event.target.dataset.consumableview) { state.consumableView = event.target.dataset.consumableview; state.query = ""; clearSelect(); render(); }
   if (act === "scan-qr") {
     if (state.busy || !canScanConsumableQr(state.session)) return;
@@ -1438,6 +1567,14 @@ document.addEventListener("click", async (event) => {
 });
 
 document.addEventListener("input", (event) => {
+  if (event.target.dataset.reportquery != null) {
+    state.reportQuery = event.target.value;
+    const start = event.target.selectionStart;
+    render();
+    const again = document.querySelector("[data-reportquery]");
+    if (again) { again.focus(); again.setSelectionRange(start, start); }
+    return;
+  }
   if (event.target.dataset.query) {
     state.query = event.target.value;
     const start = event.target.selectionStart;

@@ -611,6 +611,7 @@ export function parseConsumablesLog(table) {
       qty: String(row?.[5] || "").trim(),
       unit: String(row?.[6] || "").trim(),
       notes: String(row?.[7] || "").trim(),
+      lineCost: String(row?.[8] || "").trim(),
     });
   });
   return entries.sort((a, b) => {
@@ -687,6 +688,7 @@ export function parseConsumables(table) {
       name,
       unit: String(row[1] || "").trim(),
       onHand: String(row[6] || "").trim(),
+      price: String(row[9] || "").trim(),
       category,
     });
   });
@@ -806,6 +808,266 @@ export function parseSnapshot(data) {
     jobsites: collectJobsites(data?.tracker, data?.currentJobs),
     roster: staffPresent ? staffFromJson(data.staff) : employeesPresent ? mergeRoster(employees, foremen) : [],
     employeesPresent,
+    currentJobs: data?.currentJobs || [],
+    costSummary: data?.costSummary || [],
+    completedJobs: data?.completedJobs || [],
+    completedJobTabs: data?.completedJobTabs || [],
+  };
+}
+
+export function parseMoney(raw) {
+  const text = String(raw || "").trim();
+  if (!text) return null;
+  const negative = /^\(.*\)$/.test(text) || text.includes("-");
+  const value = Number(text.replace(/[^0-9.]/g, ""));
+  if (!Number.isFinite(value)) return null;
+  return negative ? -value : value;
+}
+
+export function formatMoney(value) {
+  const amount = Number(value) || 0;
+  const sign = amount < 0 ? "-" : "";
+  return `${sign}$${Math.abs(amount).toFixed(2)}`;
+}
+
+export function currentJobNames(currentJobs) {
+  const header = (currentJobs || []).find((row) => String(row?.[0] || "").trim().toLowerCase() === "item") || [];
+  const names = [];
+  for (const cell of header.slice(1)) {
+    const name = String(cell || "").trim();
+    if (!name || name.toLowerCase() === "total") break;
+    names.push(name);
+  }
+  return names;
+}
+
+export function completedJobNames(completedJobs) {
+  return (completedJobs || [])
+    .map((row) => String(row?.[0] || "").trim())
+    .filter((name) => name && !["completed jobs", "jobsite", "grand total"].includes(name.toLowerCase()) && !name.toLowerCase().startsWith("jobs move"));
+}
+
+function logMonthKey(raw) {
+  const iso = logDateInput(raw);
+  return iso ? iso.slice(0, 7) : "";
+}
+
+function itemCatalog(consumables) {
+  const map = new Map();
+  (consumables || []).forEach((item) => map.set(String(item.name || "").trim().toLowerCase(), item));
+  return map;
+}
+
+export function consumableLogCost(entry, catalog) {
+  const recorded = parseMoney(entry?.lineCost);
+  if (recorded != null) return { cost: recorded, priced: true };
+  const item = catalog?.get(String(entry?.item || "").trim().toLowerCase());
+  const price = parseMoney(item?.price);
+  const qty = Number(entry?.qty);
+  if (price == null || !Number.isFinite(qty)) return { cost: 0, priced: false };
+  const direction = String(entry?.direction || "").trim().toLowerCase();
+  if (direction === "returned") return { cost: -Math.abs(qty * price), priced: true };
+  if (direction === "out") return { cost: qty * price, priced: true };
+  return { cost: 0, priced: true };
+}
+
+function spendEntries(log) {
+  return (log || []).filter((entry) => {
+    const direction = String(entry.direction || "").trim().toLowerCase();
+    return direction === "out" || direction === "returned";
+  });
+}
+
+export function jobsiteReport(snapshot, options = {}) {
+  const today = options.today || localIsoDate();
+  const month = String(today).slice(0, 7);
+  const catalog = itemCatalog(snapshot?.consumables);
+  const activeNames = currentJobNames(snapshot?.currentJobs);
+  const query = String(options.query || "").trim().toLowerCase();
+  const sort = options.sort || "spend";
+  const jobs = activeNames.map((name) => {
+    const entries = spendEntries(snapshot?.consumablesLog).filter((entry) => entry.jobsite.toLowerCase() === name.toLowerCase());
+    let total = 0;
+    let december = 0;
+    let returned = 0;
+    let unpriced = 0;
+    const items = new Map();
+    const categories = new Map();
+    entries.forEach((entry) => {
+      const priced = consumableLogCost(entry, catalog);
+      if (!priced.priced) unpriced += 1;
+      total += priced.cost;
+      if (logMonthKey(entry.date) === month) december += priced.cost;
+      if (String(entry.direction).toLowerCase() === "returned") returned += priced.cost;
+      const item = items.get(entry.item) || { name: entry.item, qty: 0, cost: 0, unit: entry.unit, unpriced: false };
+      const qty = Number(entry.qty) || 0;
+      item.qty += String(entry.direction).toLowerCase() === "returned" ? -qty : qty;
+      item.cost += priced.cost;
+      if (!priced.priced) item.unpriced = true;
+      items.set(entry.item, item);
+      const category = catalog.get(entry.item.toLowerCase())?.category || "Other";
+      categories.set(category, (categories.get(category) || 0) + priced.cost);
+    });
+    const tools = (snapshot?.tools || []).filter((tool) => String(tool.jobsite || "").trim().toLowerCase() === name.toLowerCase());
+    const last = entries.map((entry) => entry.date).sort((a, b) => logDateValue(b) - logDateValue(a))[0] || "";
+    return {
+      name,
+      itemsUsed: items.size,
+      toolsOnSite: tools.length,
+      lastActivity: last,
+      december,
+      total,
+      returned,
+      unpriced,
+      tools,
+      items: [...items.values()].sort((a, b) => b.cost - a.cost || a.name.localeCompare(b.name)),
+      categories: [...categories.entries()].map(([label, cost]) => ({ label, cost })).sort((a, b) => b.cost - a.cost),
+      activity: entries.slice().sort((a, b) => logDateValue(b.date) - logDateValue(a.date) || b.sheetRow - a.sheetRow),
+    };
+  });
+  const visible = jobs.filter((job) => !query || job.name.toLowerCase().includes(query));
+  visible.sort((a, b) => {
+    if (sort === "name") return a.name.localeCompare(b.name);
+    if (sort === "recent") return logDateValue(b.lastActivity) - logDateValue(a.lastActivity) || a.name.localeCompare(b.name);
+    return b.total - a.total || a.name.localeCompare(b.name);
+  });
+  const withConsumables = jobs.filter((job) => job.activity.length).length;
+  return {
+    jobs: visible,
+    emptyJobs: jobs.filter((job) => !job.activity.length).map((job) => job.name),
+    totalSpent: jobs.reduce((sum, job) => sum + job.total, 0),
+    decemberSpent: jobs.reduce((sum, job) => sum + job.december, 0),
+    returned: jobs.reduce((sum, job) => sum + job.returned, 0),
+    activeCount: jobs.length,
+    withConsumables,
+    withoutConsumables: jobs.length - withConsumables,
+  };
+}
+
+function costSummaryTables(grid) {
+  const jobs = [];
+  const employees = [];
+  let missing = 0;
+  let grand = 0;
+  (grid || []).forEach((row) => {
+    const left = String(row?.[0] || "").trim();
+    const right = String(row?.[3] || "").trim();
+    if (left === "Grand Total Net Cost") grand = parseMoney(row[1]) || 0;
+    if (String(row?.[3] || "").trim() === "Logged Entries Missing Price") missing = Number(row[4]) || 0;
+    if (!left || ["jobsite", "cost by jobsite", "grand total", "consumables cost summary"].includes(left.toLowerCase())) {
+      // keep scanning employee side
+    } else if (parseMoney(row?.[1]) != null && left !== "Grand Total Net Cost") {
+      jobs.push({ name: left, total: parseMoney(row[1]) || 0 });
+    }
+    if (right && !["employee", "cost by employee", "grand total", "logged entries missing price"].includes(right.toLowerCase()) && parseMoney(row?.[4]) != null) {
+      employees.push({ name: right === "(Unassigned)" ? "No employee recorded" : right, total: parseMoney(row[4]) || 0 });
+    }
+  });
+  return { jobs, employees, missing, grand };
+}
+
+export function costSummaryReport(snapshot, options = {}) {
+  const today = options.today || localIsoDate();
+  const month = String(today).slice(0, 7);
+  const catalog = itemCatalog(snapshot?.consumables);
+  const active = new Set(currentJobNames(snapshot?.currentJobs).map((name) => name.toLowerCase()));
+  const completed = new Set(completedJobNames(snapshot?.completedJobs).map((name) => name.toLowerCase()));
+  const parsed = costSummaryTables(snapshot?.costSummary);
+  const decemberByJob = new Map();
+  const decemberByEmployee = new Map();
+  const entriesByJob = new Map();
+  let december = 0;
+  let unpriced = 0;
+  spendEntries(snapshot?.consumablesLog).forEach((entry) => {
+    const priced = consumableLogCost(entry, catalog);
+    if (!priced.priced) unpriced += 1;
+    const job = entry.jobsite || "No jobsite (stock adjustment)";
+    entriesByJob.set(job.toLowerCase(), (entriesByJob.get(job.toLowerCase()) || 0) + 1);
+    if (logMonthKey(entry.date) === month) {
+      december += priced.cost;
+      decemberByJob.set(job.toLowerCase(), (decemberByJob.get(job.toLowerCase()) || 0) + priced.cost);
+      const person = entry.employee || "No employee recorded";
+      decemberByEmployee.set(person.toLowerCase(), (decemberByEmployee.get(person.toLowerCase()) || 0) + priced.cost);
+    }
+  });
+  const statusFor = (name) => {
+    const key = name.toLowerCase();
+    if (active.has(key)) return "Active";
+    if (completed.has(key)) return "Completed";
+    return "Other charges";
+  };
+  const jobs = parsed.jobs.map((row) => ({
+    ...row,
+    status: statusFor(row.name),
+    entries: entriesByJob.get(row.name.toLowerCase()) || 0,
+    december: decemberByJob.get(row.name.toLowerCase()) || 0,
+    share: parsed.grand ? row.total / parsed.grand : 0,
+  }));
+  const group = (status) => {
+    const rows = jobs.filter((row) => row.status === status);
+    return { status, rows, subtotal: rows.reduce((sum, row) => sum + row.total, 0) };
+  };
+  const groups = [group("Active"), group("Completed"), group("Other charges")];
+  const employees = parsed.employees.map((row) => ({
+    ...row,
+    december: decemberByEmployee.get(row.name.toLowerCase()) || 0,
+    share: parsed.grand ? row.total / parsed.grand : 0,
+  }));
+  const activeSpent = groups[0].subtotal;
+  const completedSpent = groups[1].subtotal;
+  const otherSpent = groups[2].subtotal;
+  return {
+    grand: parsed.grand,
+    december,
+    activeSpent,
+    completedSpent,
+    otherSpent,
+    missing: parsed.missing || unpriced,
+    groups,
+    employees,
+  };
+}
+
+export function completedJobDetail(tab) {
+  const grid = tab?.grid || [];
+  const fact = (label) => {
+    const row = grid.find((entry) => String(entry?.[0] || "").trim() === label);
+    return String(row?.[1] || "").trim();
+  };
+  const itemStart = grid.findIndex((row) => String(row?.[0] || "").trim() === "Item");
+  const logStart = grid.findIndex((row) => String(row?.[0] || "").trim() === "Date" && String(row?.[1] || "").trim() === "Item");
+  const items = [];
+  if (itemStart >= 0) {
+    for (const row of grid.slice(itemStart + 1)) {
+      const name = String(row?.[0] || "").trim();
+      if (!name || name === "Total" || name === "Log entries") break;
+      items.push({ name, unit: String(row?.[1] || "").trim(), net: String(row?.[4] || "").trim(), cost: String(row?.[6] || "").trim() });
+    }
+  }
+  const log = [];
+  if (logStart >= 0) {
+    grid.slice(logStart + 1).forEach((row) => {
+      const date = String(row?.[0] || "").trim();
+      if (!date) return;
+      log.push({
+        date,
+        item: String(row?.[1] || "").trim(),
+        employee: String(row?.[2] || "").trim(),
+        direction: String(row?.[3] || "").trim(),
+        qty: String(row?.[4] || "").trim(),
+        cost: String(row?.[7] || "").trim(),
+        notes: String(row?.[6] || "").trim(),
+      });
+    });
+  }
+  return {
+    name: tab?.name || fact("Jobsite"),
+    started: fact("Date Started"),
+    ended: fact("Date Ended"),
+    moved: fact("Date Moved"),
+    total: fact("Total Cost"),
+    items,
+    log,
   };
 }
 
