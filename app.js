@@ -9,9 +9,12 @@ import {
   holdMovedTooFar, HOLD_MS, normalizeTheme, editLogPayload, editLogError, logDateInput,
   resolveConsumableScan, consumableSizeLabel, scanLogMode, scanLogAllowsReturn, scanLogJobsiteRequired, scanLogJobsiteValue,
   scanCameraSheet, addScanQueueItem, removeScanQueueItem, preserveScanBatch, scanBatchSheet, scanBatchError, scanBatchPayloads,
-} from "./logic.js?v=1.0.40";
+  snapshotVersion, isUnchangedPull, nextAutoSyncDelay, applyWriteSnapshot, failedBatchResults, batchFailureMessage,
+  optimisticToolPull, optimisticConsumableLogPull, optimisticLogEditPull, AUTO_SYNC_MS,
+  jobsiteReport, costSummaryReport, completedJobDetail, formatMoney, consumableLogCost, reportNameMatches,
+} from "./logic.js?v=1.0.41";
 
-const VERSION = "1.0.40";
+const VERSION = "1.0.41";
 const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "C", "0", "⌫"];
 const state = {
   screen: "signin",
@@ -25,6 +28,8 @@ const state = {
   pinBusy: false,
   session: null,
   snapshot: null,
+  pull: null,
+  sinceVersion: "",
   tab: "tools",
   filter: "available",
   query: "",
@@ -50,6 +55,15 @@ const state = {
   selectedItems: [],
   theme: "light",
   consumableView: "inventory",
+  reportTab: "active",
+  reportJob: "",
+  reportCostView: "jobsite",
+  reportCompleted: "",
+  reportQuery: "",
+  reportCostQuery: "",
+  reportSort: "spend",
+  reportToolsOpen: false,
+  reportLogOpen: false,
 };
 
 function applyTheme(theme) {
@@ -77,18 +91,6 @@ function fetchWithTimeout(url, options = {}) {
   const timer = setTimeout(() => controller.abort(), 45000);
   return fetch(url, { ...options, signal: controller.signal }).finally(() => clearTimeout(timer));
 }
-async function apiGet(action) {
-  let response;
-  try {
-    response = await fetchWithTimeout(`${WEB_APP_URL}?action=${encodeURIComponent(action)}`, { redirect: "follow" });
-  } catch (error) {
-    if (error && error.name === "AbortError") throw new Error("The warehouse took too long.");
-    throw error;
-  }
-  if (!response.ok) throw new Error(`Warehouse returned ${response.status}`);
-  return readJson(response);
-}
-
 async function readJson(response) {
   try {
     return await response.json();
@@ -97,29 +99,69 @@ async function readJson(response) {
   }
 }
 async function apiPost(action, payload, session) {
+  const data = await postBody(envelope(action, payload, session));
+  if (data && data.ok === false && !data.needsPin) throw new Error(data.error || "The warehouse rejected that.");
+  return data;
+}
+
+async function postBody(body) {
   let response;
   try {
     response = await fetchWithTimeout(WEB_APP_URL, {
       method: "POST",
       headers: { "Content-Type": "text/plain;charset=UTF-8" },
-      body: JSON.stringify(envelope(action, payload, session)),
+      body: JSON.stringify(body),
       redirect: "follow",
     });
   } catch (error) {
-    if (error && error.name === "AbortError") throw new Error("The warehouse took too long.");
+    if (error && error.name === "AbortError") {
+      const timeout = new Error("The warehouse took too long.");
+      timeout.network = true;
+      throw timeout;
+    }
+    if (error) error.network = true;
     throw error;
   }
   if (!response.ok) throw new Error(`Warehouse returned ${response.status}`);
-  const data = await readJson(response);
-  if (data && data.ok === false && !data.needsPin) throw new Error(data.error || "The warehouse rejected that.");
+  return readJson(response);
+}
+
+async function apiPull({ sinceVersion, force } = {}) {
+  const body = { action: "pull", token: "", payload: {} };
+  if (sinceVersion) body.sinceVersion = sinceVersion;
+  if (force) body.force = true;
+  const data = await postBody(body);
+  if (data && data.ok === false) throw new Error(data.error || "The warehouse returned an error.");
   return data;
+}
+
+async function apiWrite(action, payload, session) {
+  const body = envelope(action, payload, session);
+  body.respond = "sections";
+  return postBody(body);
+}
+
+function rememberVersion(data) {
+  const version = snapshotVersion(data);
+  if (!version) return;
+  state.sinceVersion = version;
+  localStorage.setItem("blackstar.version", version);
+}
+
+function applyWriteResponse(data) {
+  rememberVersion(data);
+  const next = applyWriteSnapshot(state.pull, data);
+  if (next && next !== state.pull) applyPull(next);
+  else if (data?.syncedAt && state.snapshot) state.snapshot.syncedAt = data.syncedAt;
 }
 
 function applyPull(data) {
   const snap = parseSnapshot(data);
   if (!snap.ok) throw new Error(snap.error || "The warehouse returned an error.");
   state.snapshot = snap;
+  state.pull = data;
   localStorage.setItem("blackstar.pull", JSON.stringify(data));
+  rememberVersion(data);
   if (state.session) {
     const person = findRosterPerson(snap.roster, state.session.number);
     if (!person || !person.active) {
@@ -144,6 +186,7 @@ function applyPull(data) {
     }
     saveSession({ ...state.session, name: person.name, role: person.role, isForeman: person.role === "foreman" || person.role === "manager", isManager: person.role === "manager", token });
     if (state.tab === "requests" && !writeActionsEnabled(state.session)) state.tab = "tools";
+    if (state.tab === "reports" && !canSeeReports(state.session)) state.tab = "tools";
     if (!writeActionsEnabled(state.session)) {
       state.selectMode = "";
       state.selectedTools = [];
@@ -176,20 +219,71 @@ function resetSignedOutState() {
   state.banner = "";
   state.toast = "";
   state.consumableView = "inventory";
+  state.reportTab = "active";
+  state.reportJob = "";
+  state.reportCostView = "jobsite";
+  state.reportCompleted = "";
+  state.reportQuery = "";
+  state.reportCostQuery = "";
+  state.reportSort = "spend";
+  state.reportToolsOpen = false;
+  state.reportLogOpen = false;
   state.draft = { jobsite: "", custom: "", date: "", method: "Pickup", notes: "", items: [] };
   stopScanner();
 }
 
-async function refresh() {
+let autoSyncDelay = AUTO_SYNC_MS;
+let autoSyncTimer = null;
+
+function scheduleAutoSync() {
+  clearTimeout(autoSyncTimer);
+  autoSyncTimer = setTimeout(() => { refresh({ auto: true }); }, autoSyncDelay);
+}
+
+function resetAutoSync() {
+  autoSyncDelay = AUTO_SYNC_MS;
+  scheduleAutoSync();
+}
+
+function noteSyncResult(changed) {
+  autoSyncDelay = nextAutoSyncDelay(autoSyncDelay, !changed);
+  scheduleAutoSync();
+}
+
+async function refresh(options = {}) {
+  const auto = options.auto === true;
   if (state.busy) return;
+  if (auto && (state.sheet || document.hidden)) {
+    scheduleAutoSync();
+    return;
+  }
   const epoch = state.saveEpoch;
   const seq = ++state.refreshSeq;
-  state.refreshing = true;
-  render();
+  if (!auto) {
+    state.refreshing = true;
+    render();
+  }
+  let painted = !auto;
   try {
-    const data = await apiGet("pull");
+    const data = auto && state.sinceVersion
+      ? await apiPull({ sinceVersion: state.sinceVersion })
+      : await apiPull({ force: true });
     if (!shouldApplyRefresh(epoch, state.saveEpoch) || seq !== state.refreshSeq || state.busy) return;
+    if (isUnchangedPull(data)) {
+      rememberVersion(data);
+      if (data.syncedAt && state.snapshot) {
+        state.snapshot.syncedAt = data.syncedAt;
+        if (state.pull) state.pull.syncedAt = data.syncedAt;
+      }
+      noteSyncResult(false);
+      if (!auto) {
+        state.banner = "";
+        painted = true;
+      }
+      return;
+    }
     applyPull(data);
+    noteSyncResult(true);
     state.banner = "";
     if (!shouldApplyRefresh(epoch, state.saveEpoch) || seq !== state.refreshSeq || state.busy) return;
     if (writeActionsEnabled(state.session)) {
@@ -201,13 +295,16 @@ async function refresh() {
     }
     if (!shouldApplyRefresh(epoch, state.saveEpoch) || seq !== state.refreshSeq || state.busy) return;
     if (state.session) await loadCerts();
+    painted = true;
   } catch (error) {
     if (shouldApplyRefresh(epoch, state.saveEpoch) && seq === state.refreshSeq && !state.busy) {
       state.banner = error.message || "Can't reach the warehouse.";
+      painted = true;
     }
+    if (auto) scheduleAutoSync();
   } finally {
     if (seq === state.refreshSeq) state.refreshing = false;
-    render();
+    if (painted || !auto) render();
   }
 }
 
@@ -636,11 +733,128 @@ function requestDetail(id) {
   </div>`;
 }
 
+function canSeeReports(session) {
+  return session?.role === "manager" || session?.isManager === true;
+}
+
+function kpiCard(label, value, note) {
+  return `<article class="kpi"><span>${esc(label)}</span><strong>${esc(value)}</strong>${note ? `<small>${esc(note)}</small>` : ""}</article>`;
+}
+
+function reportTabs() {
+  const tabs = [["active", "Active Jobsites"], ["costs", "Cost Summary"], ["completed", "Completed Jobs"], ["breakdown", "Cost Breakdown"]];
+  return `<div class="seg report-tabs">${tabs.map(([id, label]) => `<button type="button" data-reporttab="${id}" class="${state.reportTab === id ? "on" : ""}">${label}</button>`).join("")}</div>`;
+}
+
+function reportCards() {
+  if (!canSeeReports(state.session)) return `<p class="muted" style="padding:16px">Jobsite Reports are for managers.</p>`;
+  if (state.reportTab === "costs") return reportTabs() + costSummaryCards();
+  if (state.reportTab === "completed") return reportTabs() + completedJobCards();
+  if (state.reportTab === "breakdown") return reportTabs() + costBreakdownCards();
+  return reportTabs() + activeJobsiteCards();
+}
+
+function activeJobsiteCards() {
+  const report = jobsiteReport(state.snapshot || {}, { today: localIsoDate(), query: state.reportQuery, sort: state.reportSort });
+  if (state.reportJob) return jobDetailCards(report.jobs.find((job) => job.name === state.reportJob) || jobsiteReport(state.snapshot || {}, { today: localIsoDate() }).jobs.find((job) => job.name === state.reportJob));
+  const rows = report.jobs.filter((job) => job.activity.length).map((job) => `<button class="report-row" type="button" data-reportjob="${esc(job.name)}">
+      <span><strong>${esc(job.name)}</strong><small>${job.itemsUsed} items · ${job.toolsOnSite} tools${job.lastActivity ? ` · ${esc(job.lastActivity)}` : ""}</small>${job.returned || job.unpriced ? `<small>${[job.returned ? "Includes returns" : "", job.unpriced ? "Some items have no price" : ""].filter(Boolean).join(" · ")}</small>` : ""}</span>
+      <span class="report-amt"><b>${esc(formatMoney(job.total))}</b><small>${esc(formatMoney(job.december))} in December</small></span>
+    </button>`).join("");
+  return `<div class="kpi-grid">${kpiCard("Total spent on active jobsites", formatMoney(report.totalSpent))}${kpiCard("Spent in December", formatMoney(report.decemberSpent))}</div>
+    <input class="search" data-reportquery value="${esc(state.reportQuery)}" placeholder="Find a jobsite">
+    <div class="seg"><button type="button" data-reportsort="spend" class="${state.reportSort === "spend" ? "on" : ""}">Highest spend</button><button type="button" data-reportsort="recent" class="${state.reportSort === "recent" ? "on" : ""}">Recent</button><button type="button" data-reportsort="name" class="${state.reportSort === "name" ? "on" : ""}">Name</button></div>
+    ${rows || `<p class="muted" style="padding:0 16px">No active jobsites match.</p>`}
+    <p class="report-total"><span>Total</span><b>${esc(formatMoney(report.totalSpent))}</b></p>
+    ${report.emptyJobs.length ? `<p class="muted past-hint">No consumables logged yet: ${esc(report.emptyJobs.join(", "))}</p>` : ""}`;
+}
+
+function jobDetailCards(job) {
+  if (!job) return `<button class="textbtn" data-act="report-back">Back</button><p class="muted" style="padding:16px">Jobsite not found.</p>`;
+  const max = Math.max(...job.categories.map((row) => Math.abs(row.cost)), 1);
+  const catalog = new Map((state.snapshot?.consumables || []).map((item) => [item.name.toLowerCase(), item]));
+  return `<button class="textbtn" data-act="report-back">Back</button>
+    <div class="report-head"><h2>${esc(job.name)}</h2><span class="chip good">Active</span></div>
+    <p class="report-hero">${esc(formatMoney(job.total))}</p>
+    <div class="fact-grid">
+      <div><span>Spent in December</span><b>${esc(formatMoney(job.december))}</b></div>
+      <div><span>Items used</span><b>${job.itemsUsed}</b></div>
+      <div><span>Tools on site</span><b>${job.toolsOnSite}</b></div>
+      <div><span>Last activity</span><b>${esc(job.lastActivity || "None")}</b></div>
+    </div>
+    <h3 class="report-label">Where the money went</h3>
+    ${job.categories.map((row) => `<div class="bar-row"><span>${esc(row.label)}</span><i style="width:${Math.max(8, Math.round(Math.abs(row.cost) / max * 100))}%"></i><b>${esc(formatMoney(row.cost))}</b></div>`).join("") || `<p class="muted past-hint">No priced items yet.</p>`}
+    <h3 class="report-label">Items used</h3>
+    ${job.items.map((item) => `<article class="card"><div class="grow"><strong>${esc(item.name)}</strong><small>${esc(formatQuantity(item.qty))}${item.unit ? ` ${esc(item.unit)}` : ""}</small></div><b>${item.unpriced && !item.cost ? "No price" : esc(formatMoney(item.cost))}</b></article>`).join("") || `<p class="muted past-hint">No items used yet.</p>`}
+    <button class="report-row" type="button" data-act="report-tools"><span><strong>Tools on site (${job.toolsOnSite})</strong></span></button>
+    ${state.reportToolsOpen ? job.tools.map((tool) => `<article class="tool-card"><strong>${esc(tool.toolName)}</strong><small>${esc(tool.toolCode)}${tool.employee ? ` · ${esc(tool.employee)}` : ""}</small><div class="tool-actions">${isMine(tool, state.session.name) ? `<button class="compact" data-act="return" data-id="${esc(tool.id)}">Return</button><button class="compact move" data-act="checkout" data-id="${esc(tool.id)}">Move</button>` : `<button class="compact" data-act="checkout" data-id="${esc(tool.id)}">Check Out</button>`}</div></article>`).join("") : ""}
+    <button class="report-row" type="button" data-act="report-log"><span><strong>Consumables log (${job.activity.length})</strong></span></button>
+    <h3 class="report-label">Activity</h3>
+    ${job.activity.map((entry) => {
+      const priced = consumableLogCost(entry, catalog);
+      return `<article class="card log-card"><div class="grow"><strong>${esc(entry.item)}</strong><small>${esc(entry.date)} · ${esc(entry.employee || "No employee recorded")} · ${esc(entry.direction)} · ${esc(entry.qty)}${entry.unit ? ` ${esc(entry.unit)}` : ""}</small>${entry.notes ? `<small>${esc(entry.notes)}</small>` : ""}</div><b>${priced.priced ? esc(formatMoney(priced.cost)) : "No price"}</b></article>`;
+    }).join("") || `<p class="muted past-hint">No consumables logged yet.</p>`}`;
+}
+
+function costSummaryCards() {
+  const report = costSummaryReport(state.snapshot || {}, { today: localIsoDate() });
+  const share = (value) => `${Math.round((value || 0) * 100)}%`;
+  const query = state.reportCostQuery;
+  const searching = Boolean(String(query || "").trim());
+  const employeeRows = report.employees.filter((row) => reportNameMatches(row.name, query));
+  const groups = report.groups.map((group) => {
+    const rows = group.rows.filter((row) => reportNameMatches(row.name, query));
+    return { ...group, rows, subtotal: rows.reduce((sum, row) => sum + row.total, 0) };
+  }).filter((group) => group.rows.length);
+  const shown = state.reportCostView === "employee" ? employeeRows.length : groups.reduce((sum, group) => sum + group.rows.length, 0);
+  const total = state.reportCostView === "employee" ? report.employees.length : report.groups.reduce((sum, group) => sum + group.rows.length, 0);
+  const matchTotal = state.reportCostView === "employee"
+    ? employeeRows.reduce((sum, row) => sum + row.total, 0)
+    : groups.reduce((sum, group) => sum + group.subtotal, 0);
+  const body = state.reportCostView === "employee"
+    ? employeeRows.map((row) => `<article class="card"><div class="grow"><strong>${esc(row.name)}</strong><small>${esc(formatMoney(row.december))} in December · ${share(row.share)} of total</small></div><b>${esc(formatMoney(row.total))}</b></article>`).join("")
+    : groups.map((group) => `<h3 class="report-label">${esc(group.status === "Other charges" ? "Other charges" : `${group.status} jobsites`)}</h3>${group.rows.map((row) => `<article class="card"><div class="grow"><strong>${esc(row.name)}</strong><small>${esc(row.status)} · ${row.entries} entries · ${esc(formatMoney(row.december))} in December · ${share(row.share)}</small></div><b>${esc(formatMoney(row.total))}</b></article>`).join("")}<p class="report-total"><span>${esc(group.status)} subtotal</span><b>${esc(formatMoney(group.subtotal))}</b></p>`).join("") + (shown ? `<p class="report-total"><span>Grand total</span><b>${esc(formatMoney(report.grand))}</b></p>` : "");
+  return `<div class="report-search"><input class="search" data-costquery value="${esc(query)}" placeholder="${state.reportCostView === "employee" ? "Find an employee" : "Find a jobsite"}">${query ? `<button class="textbtn" type="button" data-act="clear-costquery" aria-label="Clear search">×</button>` : ""}</div>
+    <div class="kpi-grid">${kpiCard("Total spent, all time", formatMoney(report.grand))}${kpiCard("Spent in December", formatMoney(report.december))}${kpiCard("Active jobsites", formatMoney(report.activeSpent))}${kpiCard("Completed jobsites", formatMoney(report.completedSpent), report.otherSpent ? `Other charges ${formatMoney(report.otherSpent)}` : "")}</div>
+    <div class="seg"><button type="button" data-costview="jobsite" class="${state.reportCostView === "jobsite" ? "on" : ""}">By jobsite</button><button type="button" data-costview="employee" class="${state.reportCostView === "employee" ? "on" : ""}">By employee</button></div>
+    <p class="muted past-hint">Showing ${shown} of ${total}</p>
+    ${searching ? `<p class="report-total"><span>Matching subtotal</span><b>${esc(formatMoney(matchTotal))}</b></p>` : ""}
+    ${shown ? body : `<p class="muted" style="padding:0 16px">No matches</p>`}
+    <p class="muted past-hint">${report.missing} entries have no price and count as $0.00. Returns show as negative.</p>`;
+}
+
+function completedJobCards() {
+  if (state.reportCompleted) {
+    const tab = (state.snapshot?.completedJobTabs || []).find((row) => row.name === state.reportCompleted);
+    const detail = completedJobDetail(tab || { name: state.reportCompleted, grid: [] });
+    return `<button class="textbtn" data-act="report-back">Back</button>
+      <div class="report-head"><h2>${esc(detail.name)}</h2><span class="chip muted">Completed</span></div>
+      <p class="report-hero">${esc(detail.total || "$0.00")}</p>
+      <div class="fact-grid"><div><span>Date started</span><b>${esc(detail.started || "—")}</b></div><div><span>Date ended</span><b>${esc(detail.ended || "—")}</b></div><div><span>Date moved</span><b>${esc(detail.moved || "—")}</b></div></div>
+      <h3 class="report-label">Items</h3>
+      ${detail.items.map((item) => `<article class="card"><div class="grow"><strong>${esc(item.name)}</strong><small>${esc(item.net)} ${esc(item.unit)}</small></div><b>${esc(item.cost || "No price")}</b></article>`).join("") || `<p class="muted past-hint">No items.</p>`}
+      <h3 class="report-label">Log</h3>
+      ${detail.log.map((entry) => `<article class="card log-card"><div class="grow"><strong>${esc(entry.item)}</strong><small>${esc(entry.date)} · ${esc(entry.employee || "No employee recorded")} · ${esc(entry.direction)} · ${esc(entry.qty)}</small></div><b>${esc(entry.cost || "No price")}</b></article>`).join("") || `<p class="muted past-hint">No log entries.</p>`}`;
+  }
+  const rows = (state.snapshot?.completedJobs || []).filter((row) => {
+    const name = String(row?.[0] || "").trim();
+    return name && !["jobsite", "completed jobs", "grand total"].includes(name.toLowerCase()) && !name.toLowerCase().startsWith("jobs move");
+  });
+  return rows.map((row) => `<button class="report-row" type="button" data-completed="${esc(row[0])}"><span><strong>${esc(row[0])}</strong><small>${esc(row[2] || row[1] || "")}</small></span><b>${esc(row[4] || "$0.00")}</b></button>`).join("") || `<p class="muted" style="padding:16px">No completed jobs.</p>`;
+}
+
+function costBreakdownCards() {
+  const report = costSummaryReport(state.snapshot || {}, { today: localIsoDate() });
+  const rows = report.groups.flatMap((group) => group.rows);
+  return `<div class="kpi-grid">${kpiCard("Total spent", formatMoney(report.grand))}${kpiCard("Active jobsites", formatMoney(report.activeSpent))}${kpiCard("Completed jobsites", formatMoney(report.completedSpent))}${kpiCard("Other charges", formatMoney(report.otherSpent))}</div>
+    ${rows.map((row) => `<article class="card"><div class="grow"><strong>${esc(row.name)}</strong><small>${esc(row.status)}</small></div><b>${esc(formatMoney(row.total))}</b></article>`).join("")}`;
+}
+
 function renderApp() {
   const session = state.session;
   const write = writeActionsEnabled(session);
   const title = `${session.name}${SEP}#${session.number}${SEP}${session.role === "manager" ? "Manager" : session.role === "foreman" ? "Foreman" : "Employee"}`;
-  const body = state.tab === "tools" ? toolCards() : state.tab === "consumables" ? consumableCards() : state.tab === "certs" ? certCards() : requestCards();
+  const body = state.tab === "tools" ? toolCards() : state.tab === "consumables" ? consumableCards() : state.tab === "certs" ? certCards() : state.tab === "reports" ? reportCards() : requestCards();
   return `<header class="header"><div class="header-row"><div>
       <p class="kicker">BLACKSTAR EMPLOYEES</p>
       <h2>${esc(title)}</h2>
@@ -656,6 +870,7 @@ function renderApp() {
     <button type="button" data-tab="consumables" class="${state.tab === "consumables" ? "on" : ""}">Consumables</button>
     <button type="button" data-tab="certs" class="${state.tab === "certs" ? "on" : ""}">Certs</button>
     ${write ? `<button type="button" data-tab="requests" class="${state.tab === "requests" ? "on" : ""}">Requests<span class="badge">FOREMAN</span></button>` : ""}
+    ${canSeeReports(session) ? `<button type="button" data-tab="reports" class="${state.tab === "reports" ? "on" : ""}">Reports</button>` : ""}
   </nav>`;
 }
 
@@ -1002,19 +1217,27 @@ async function checkout(form) {
     render();
     return;
   }
+  const payload = checkoutPayload(tool, jobsite, state.session.name, note);
+  const previous = state.pull;
+  const openSheet = state.sheet;
   state.busy = true;
   state.banner = "";
+  state.sheet = null;
+  if (previous) applyPull(optimisticToolPull(previous, payload));
   render();
   try {
-    await apiPost("employeeSaveTool", checkoutPayload(tool, jobsite, state.session.name, note), state.session.token);
+    const data = await apiWrite("employeeSaveTool", payload, state.session.token);
+    if (data && data.ok === false) throw new Error(data.error || "The warehouse rejected that.");
     state.saveEpoch += 1;
-    state.busy = false;
-    state.sheet = null;
+    applyWriteResponse(data);
+    resetAutoSync();
     showToast(`✓ Checked out ${tool.toolName}`);
-    await refresh();
   } catch (error) {
-    state.busy = false;
+    if (previous) applyPull(previous);
+    state.sheet = openSheet;
     state.banner = "Not saved — Retry";
+  } finally {
+    state.busy = false;
     render();
   }
 }
@@ -1041,19 +1264,27 @@ async function useItem(form) {
       return;
     }
   }
+  const payload = logPayload(item, qty, target, jobsite, state.session.name, note, todaySheetDate());
+  const previous = state.pull;
+  const openSheet = state.sheet;
   state.busy = true;
   state.banner = "";
+  state.sheet = null;
+  if (previous) applyPull(optimisticConsumableLogPull(previous, payload));
   render();
   try {
-    await apiPost("employeeLogConsumable", logPayload(item, qty, target, jobsite, state.session.name, note, todaySheetDate()), state.session.token);
+    const data = await apiWrite("employeeLogConsumable", payload, state.session.token);
+    if (data && data.ok === false) throw new Error(data.error || "The warehouse rejected that.");
     state.saveEpoch += 1;
-    state.busy = false;
-    state.sheet = null;
+    applyWriteResponse(data);
+    resetAutoSync();
     showToast(`✓ Logged ${formatQuantity(qty)} of ${item.name}`);
-    await refresh();
   } catch (error) {
-    state.busy = false;
+    if (previous) applyPull(previous);
+    state.sheet = openSheet;
     state.banner = "Not saved — Retry";
+  } finally {
+    state.busy = false;
     render();
   }
 }
@@ -1097,7 +1328,7 @@ document.addEventListener("click", async (event) => {
   if (act === "signin") signIn();
   if (act === "pin-back") { state.screen = "signin"; state.pending = null; render(); }
   if (act === "pin-next") finishPin();
-  if (act === "refresh") refresh();
+  if (act === "refresh") { resetAutoSync(); refresh(); }
   if (act === "reload") location.reload();
   if (act === "signout") { saveSession(null); resetSignedOutState(); state.screen = "signin"; state.settings = false; state.tab = "tools"; render(); }
   if (event.target.dataset.filter) { state.filter = event.target.dataset.filter; render(); }
@@ -1109,6 +1340,15 @@ document.addEventListener("click", async (event) => {
   if (act === "crew-open") { enterCrewDetail(el.dataset.crew || ""); render(); }
   if (act === "crew-back") { enterCrewList(); render(); }
   if (event.target.dataset.tab) { state.tab = event.target.dataset.tab; state.query = ""; clearSelect(); render(); }
+  if (event.target.dataset.reporttab) { state.reportTab = event.target.dataset.reporttab; state.reportJob = ""; state.reportCompleted = ""; render(); }
+  if (event.target.dataset.reportjob) { state.reportJob = event.target.dataset.reportjob; state.reportToolsOpen = false; state.reportLogOpen = false; render(); }
+  if (act === "report-back") { state.reportJob = ""; state.reportCompleted = ""; render(); }
+  if (event.target.dataset.costview) { state.reportCostView = event.target.dataset.costview; render(); }
+  if (event.target.dataset.completed) { state.reportCompleted = event.target.dataset.completed; render(); }
+  if (event.target.dataset.reportsort) { state.reportSort = event.target.dataset.reportsort; render(); }
+  if (act === "report-tools") { state.reportToolsOpen = !state.reportToolsOpen; render(); }
+  if (act === "report-log") { state.reportLogOpen = !state.reportLogOpen; render(); }
+  if (act === "clear-costquery") { state.reportCostQuery = ""; render(); }
   if (event.target.dataset.consumableview) { state.consumableView = event.target.dataset.consumableview; state.query = ""; clearSelect(); render(); }
   if (act === "scan-qr") {
     if (state.busy || !canScanConsumableQr(state.session)) return;
@@ -1250,18 +1490,24 @@ document.addEventListener("click", async (event) => {
     const tool = state.snapshot.tools.find((row) => row.id === el.dataset.id);
     if (!tool) return;
     if (!confirm(`Return ${tool.toolName} to the warehouse?`)) return;
+    const payload = returnPayload(tool);
+    const previous = state.pull;
     state.busy = true;
     state.banner = "";
+    if (previous) applyPull(optimisticToolPull(previous, payload));
     render();
     try {
-      await apiPost("employeeSaveTool", returnPayload(tool), state.session.token);
+      const data = await apiWrite("employeeSaveTool", payload, state.session.token);
+      if (data && data.ok === false) throw new Error(data.error || "The warehouse rejected that.");
       state.saveEpoch += 1;
-      state.busy = false;
+      applyWriteResponse(data);
+      resetAutoSync();
       showToast(`✓ Returned ${tool.toolName}`);
-      await refresh();
     } catch (error) {
-      state.busy = false;
+      if (previous) applyPull(previous);
       state.banner = "Not saved — Retry";
+    } finally {
+      state.busy = false;
       render();
     }
   }
@@ -1339,6 +1585,22 @@ document.addEventListener("click", async (event) => {
 });
 
 document.addEventListener("input", (event) => {
+  if (event.target.dataset.costquery != null) {
+    state.reportCostQuery = event.target.value;
+    const start = event.target.selectionStart;
+    render();
+    const again = document.querySelector("[data-costquery]");
+    if (again) { again.focus(); again.setSelectionRange(start, start); }
+    return;
+  }
+  if (event.target.dataset.reportquery != null) {
+    state.reportQuery = event.target.value;
+    const start = event.target.selectionStart;
+    render();
+    const again = document.querySelector("[data-reportquery]");
+    if (again) { again.focus(); again.setSelectionRange(start, start); }
+    return;
+  }
   if (event.target.dataset.query) {
     state.query = event.target.value;
     const start = event.target.selectionStart;
@@ -1444,34 +1706,60 @@ async function saveBatchTools() {
     render();
     return;
   }
+  const items = tools.map((tool) => checkoutPayload(tool, jobsite, state.session.name, note));
+  const previous = state.pull;
+  const requestId = state.sheet.requestId || crypto.randomUUID();
+  state.sheet.requestId = requestId;
   state.busy = true;
   state.banner = "";
+  if (previous) {
+    let next = previous;
+    items.forEach((payload) => { next = optimisticToolPull(next, payload); });
+    applyPull(next);
+  }
   render();
-  let updated = 0;
   try {
-    for (const tool of tools) {
-      await apiPost("employeeSaveTool", checkoutPayload(tool, jobsite, state.session.name, note), state.session.token);
-      updated++;
-    }
-    state.saveEpoch += 1;
-    state.busy = false;
-    state.sheet = null;
-    clearSelect();
-    showToast(batchToolsMessage(updated, tools.length));
-    await refresh();
+    const data = await writeBatch("employeeSaveToolsBatch", { requestId, items }, state.session.token);
+    finishToolBatch(data, tools.length, previous);
   } catch (error) {
+    if (previous) applyPull(previous);
+    state.banner = error.message || "Not saved — Retry";
+  } finally {
     state.busy = false;
-    if (updated === 0) state.banner = "Not saved — Retry";
-    else {
-      state.saveEpoch += 1;
-      state.sheet = null;
-      clearSelect();
-      showToast(batchToolsMessage(updated, tools.length));
-      await refresh();
-      return;
-    }
     render();
   }
+}
+
+async function writeBatch(action, payload, session) {
+  try {
+    return await apiWrite(action, payload, session);
+  } catch (error) {
+    if (!error?.network) throw error;
+    return apiWrite(action, payload, session);
+  }
+}
+
+function finishToolBatch(data, attempted, previous) {
+  const failed = failedBatchResults(data);
+  if (data?.ok === false && !failed.length) {
+    if (previous) applyPull(previous);
+    throw new Error(data.error || "The warehouse rejected that.");
+  }
+  state.saveEpoch += 1;
+  applyWriteResponse(data);
+  resetAutoSync();
+  const saved = Number(data?.savedCount);
+  const updated = Number.isFinite(saved) ? saved : attempted - failed.length;
+  if (failed.length) {
+    state.sheet = null;
+    state.banner = batchFailureMessage(data) || data?.error || "Some tools were not saved.";
+    showToast(batchToolsMessage(updated, attempted));
+    return;
+  }
+  state.sheet = null;
+  clearSelect();
+  if (state.sheet) state.sheet.requestId = "";
+  showToast(batchToolsMessage(updated, attempted));
 }
 
 async function returnBatchTools() {
@@ -1483,30 +1771,38 @@ async function returnBatchTools() {
     return;
   }
   if (!confirm(`Return ${tools.length} tools to the warehouse?`)) return;
+  const items = tools.map((tool) => returnPayload(tool));
+  const previous = state.pull;
+  const requestId = state.batchRequestId || crypto.randomUUID();
+  state.batchRequestId = requestId;
   state.busy = true;
   state.banner = "";
+  if (previous) {
+    let next = previous;
+    items.forEach((payload) => { next = optimisticToolPull(next, payload); });
+    applyPull(next);
+  }
   render();
-  let updated = 0;
   try {
-    for (const tool of tools) {
-      await apiPost("employeeSaveTool", returnPayload(tool), state.session.token);
-      updated++;
-    }
+    const data = await writeBatch("employeeSaveToolsBatch", { requestId, items }, state.session.token);
+    const failed = failedBatchResults(data);
+    if (data?.ok === false && !failed.length) throw new Error(data.error || "The warehouse rejected that.");
     state.saveEpoch += 1;
-    state.busy = false;
-    clearSelect();
-    showToast(batchToolsMessage(updated, tools.length));
-    await refresh();
-  } catch (error) {
-    state.busy = false;
-    if (updated === 0) state.banner = "Not saved — Retry";
+    applyWriteResponse(data);
+    resetAutoSync();
+    const saved = Number(data?.savedCount);
+    const updated = Number.isFinite(saved) ? saved : tools.length - failed.length;
+    if (failed.length) state.banner = batchFailureMessage(data);
     else {
-      state.saveEpoch += 1;
       clearSelect();
-      showToast(batchToolsMessage(updated, tools.length));
-      await refresh();
-      return;
+      state.batchRequestId = "";
     }
+    showToast(batchToolsMessage(updated, tools.length));
+  } catch (error) {
+    if (previous) applyPull(previous);
+    state.banner = error.message || "Not saved — Retry";
+  } finally {
+    state.busy = false;
     render();
   }
 }
@@ -1529,35 +1825,60 @@ async function logBatchItems() {
     render();
     return;
   }
+  const payloads = items.map((item) => logPayload(item, Number(quantities[item.sheetRow]), "jobsite", jobsite, state.session.name, note, todaySheetDate()));
+  const previous = state.pull;
+  const requestId = state.sheet.requestId || crypto.randomUUID();
+  state.sheet.requestId = requestId;
   state.busy = true;
   state.banner = "";
+  if (previous) {
+    let next = previous;
+    payloads.forEach((payload) => { next = optimisticConsumableLogPull(next, payload); });
+    applyPull(next);
+  }
   render();
-  let logged = 0;
   try {
-    for (const item of items) {
-      const qty = Number(quantities[item.sheetRow]);
-      await apiPost("employeeLogConsumable", logPayload(item, qty, "jobsite", jobsite, state.session.name, note, todaySheetDate()), state.session.token);
-      logged++;
-    }
-    state.saveEpoch += 1;
-    state.busy = false;
-    state.sheet = null;
-    clearSelect();
-    showToast(batchConsumablesMessage(logged, items.length));
-    await refresh();
+    const data = await writeBatch("employeeLogConsumablesBatch", { requestId, items: payloads }, state.session.token);
+    finishConsumableBatch(data, items, previous);
   } catch (error) {
+    if (previous) applyPull(previous);
+    state.banner = error.message || "Not saved — Retry";
+  } finally {
     state.busy = false;
-    if (logged === 0) state.banner = "Not saved — Retry";
-    else {
-      state.saveEpoch += 1;
-      state.sheet = null;
-      clearSelect();
-      showToast(batchConsumablesMessage(logged, items.length));
-      await refresh();
-      return;
-    }
     render();
   }
+}
+
+function finishConsumableBatch(data, items, previous) {
+  const failed = failedBatchResults(data);
+  if (data?.ok === false && !failed.length) {
+    if (previous) applyPull(previous);
+    throw new Error(data.error || "The warehouse rejected that.");
+  }
+  state.saveEpoch += 1;
+  applyWriteResponse(data);
+  resetAutoSync();
+  const saved = Number(data?.savedCount);
+  const logged = Number.isFinite(saved) ? saved : items.length - failed.length;
+  if (failed.length) {
+    const failedIndexes = new Set(failed.map((row) => row.index));
+    const remaining = items.filter((_, index) => failedIndexes.has(index));
+    const quantities = {};
+    remaining.forEach((item) => { quantities[item.sheetRow] = state.sheet?.quantities?.[item.sheetRow] ?? "1"; });
+    if (state.sheet) {
+      state.sheet.items = remaining.length ? remaining : state.sheet.items;
+      state.sheet.quantities = quantities;
+      state.sheet.requestId = "";
+      state.sheet.error = batchFailureMessage(data);
+      state.sheet.progress = "";
+    }
+    state.banner = batchFailureMessage(data) || "Some consumables were not saved.";
+    showToast(batchConsumablesMessage(logged, items.length));
+    return;
+  }
+  state.sheet = null;
+  clearSelect();
+  showToast(batchConsumablesMessage(logged, items.length));
 }
 
 async function saveLogEdit() {
@@ -1579,21 +1900,28 @@ async function saveLogEdit() {
     return;
   }
   const payload = editLogPayload(state.sheet.entry, fields);
+  const previous = state.pull;
   state.busy = true;
   state.sheet.error = "";
+  const openSheet = state.sheet;
+  state.sheet = null;
+  if (previous) applyPull(optimisticLogEditPull(previous, payload));
   render();
   try {
-    const data = await apiPost("employeeUpdateConsumableLog", payload, state.session.token);
+    const data = await apiWrite("employeeUpdateConsumableLog", payload, state.session.token);
+    if (data && data.ok === false) throw new Error(data.error || "The warehouse rejected that.");
     state.saveEpoch += 1;
-    state.busy = false;
-    state.sheet = null;
-    if (data && (data.consumablesLog || data.tracker || data.consumables)) applyPull(data);
+    applyWriteResponse(data);
+    resetAutoSync();
     showToast("✓ Updated log entry");
-    render();
-    if (!(data && (data.consumablesLog || data.tracker))) await refresh();
+    if (!applyWriteSnapshot(previous, data)) await refresh();
   } catch (error) {
-    state.busy = false;
+    if (previous) applyPull(previous);
+    state.sheet = openSheet;
     if (state.sheet) state.sheet.error = error.message || "Not saved — Retry";
+    state.banner = error.message || "Not saved — Retry";
+  } finally {
+    state.busy = false;
     render();
   }
 }
@@ -1789,47 +2117,36 @@ async function submitScanBatch() {
   }
   const items = state.sheet.items || [];
   const payloads = scanBatchPayloads(state.sheet, state.session.name, todaySheetDate(), state.session);
+  const previous = state.pull;
+  const requestId = state.sheet.requestId || crypto.randomUUID();
+  state.sheet.requestId = requestId;
   state.busy = true;
   state.sheet.error = "";
-  state.sheet.progress = `Saving 1 of ${items.length}…`;
+  state.sheet.progress = "Saving…";
+  if (previous) {
+    let next = previous;
+    payloads.forEach((payload) => { next = optimisticConsumableLogPull(next, payload); });
+    applyPull(next);
+  }
   render();
-  let logged = 0;
   try {
-    for (const payload of payloads) {
-      state.sheet.progress = `Saving ${logged + 1} of ${payloads.length}…`;
-      render();
-      await apiPost("employeeLogConsumable", payload, state.session.token);
-      logged++;
-    }
-    state.saveEpoch += 1;
-    state.busy = false;
-    state.sheet = null;
-    showToast(batchConsumablesMessage(logged, payloads.length));
-    await refresh();
+    const data = await writeBatch("employeeLogConsumablesBatch", { requestId, items: payloads }, state.session.token);
+    finishConsumableBatch(data, items, previous);
   } catch (error) {
-    state.busy = false;
-    if (logged === 0) {
-      if (state.sheet) {
-        state.sheet.progress = "";
-        state.sheet.error = error.message || "Not saved — Retry";
-      }
-      render();
-      return;
+    if (previous) applyPull(previous);
+    if (state.sheet) {
+      state.sheet.progress = "";
+      state.sheet.error = error.message || "Not saved — Retry";
     }
-    state.saveEpoch += 1;
-    const remaining = items.slice(logged);
-    const quantities = {};
-    remaining.forEach((item) => { quantities[item.sheetRow] = state.sheet.quantities?.[item.sheetRow] ?? "1"; });
-    state.sheet.items = remaining;
-    state.sheet.quantities = quantities;
-    state.sheet.progress = "";
-    state.sheet.error = `${batchConsumablesMessage(logged, payloads.length)}. ${error.message || "Not saved — Retry"}`;
+  } finally {
+    state.busy = false;
     render();
   }
 }
 
 applyTheme(localStorage.getItem("blackstar.theme"));
 state.session = loadSession();
+state.sinceVersion = localStorage.getItem("blackstar.version") || "";
 const cached = loadCache();
 if (cached) {
   try { applyPull(cached); } catch { /* ignore a stale cache */ }
@@ -1847,3 +2164,14 @@ if (state.session && !state.session.token) {
 } else if (state.session) state.screen = "app";
 render();
 refresh();
+scheduleAutoSync();
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) return;
+  resetAutoSync();
+  refresh({ auto: true });
+});
+window.addEventListener("focus", () => {
+  resetAutoSync();
+  refresh({ auto: true });
+});
+document.addEventListener("pointerdown", () => { resetAutoSync(); }, { passive: true });
