@@ -40,6 +40,16 @@ import {
   canSeeFullConsumableLog,
   logEmployeeMatches,
   visibleConsumableLog,
+  snapshotVersion,
+  isUnchangedPull,
+  nextAutoSyncDelay,
+  mergePartialPull,
+  applyWriteSnapshot,
+  batchFailureMessage,
+  optimisticToolPull,
+  optimisticConsumableLogPull,
+  AUTO_SYNC_MS,
+  AUTO_SYNC_MAX_MS,
   canScanConsumableQr,
   parseConsumableQr,
   matchConsumableQr,
@@ -665,5 +675,28 @@ assert.deepEqual(visibleConsumableLog(employeeLogRows, andySession, "").map((row
 assert.deepEqual(visibleConsumableLog(employeeLogRows, andySession, "tapcons").map((row) => row.item), ["Tapcons"]);
 assert.equal(visibleConsumableLog(employeeLogRows, andySession, "nails").length, 0);
 assert.equal(visibleConsumableLog(employeeLogRows, andySession, "cameron").length, 0);
+
+assert.equal(snapshotVersion({ dataVersion: "9", version: "8" }), "9");
+assert.equal(snapshotVersion({ version: "8" }), "8");
+assert.equal(isUnchangedPull({ ok: true, unchanged: true, version: "8" }), true);
+assert.equal(isUnchangedPull({ ok: true, tracker: [] }), false);
+assert.equal(nextAutoSyncDelay(AUTO_SYNC_MS, false), AUTO_SYNC_MS);
+assert.equal(nextAutoSyncDelay(AUTO_SYNC_MS, true), AUTO_SYNC_MS * 2);
+assert.equal(nextAutoSyncDelay(AUTO_SYNC_MAX_MS, true), AUTO_SYNC_MAX_MS);
+const merged = mergePartialPull(
+  { ok: true, tracker: [["old"]], consumables: [["keep"]], staff: [{ employeeNumber: "001" }], employees: [["dir"]], syncedAt: "old" },
+  { partial: true, changedSections: ["tools"], tracker: [["new"]], syncedAt: "new", dataVersion: "22", version: "22" },
+);
+assert.deepEqual(merged.tracker, [["new"]]);
+assert.deepEqual(merged.consumables, [["keep"]]);
+assert.deepEqual(merged.staff, [{ employeeNumber: "001" }]);
+assert.deepEqual(merged.employees, [["dir"]]);
+assert.equal(merged.syncedAt, "new");
+assert.equal(merged.dataVersion, "22");
+assert.equal(applyWriteSnapshot({ tracker: [["old"]] }, { ok: true, partial: true, changedSections: ["tools"], tracker: [["saved"]] }).tracker[0][0], "saved");
+assert.equal(batchFailureMessage({ results: [{ index: 1, ok: false, item: "Tapcons", error: "Missing" }] }), "Tapcons: Missing");
+assert.equal(optimisticToolPull({ tracker: [["Tool", "T1", "Warehouse", "", ""]] }, { sheetRow: 1, jobsite: "Quincy St", employee: "Andy Kreps", notes: "Frames" }).tracker[0][2], "Quincy St");
+assert.equal(optimisticConsumableLogPull({ consumablesLog: [] }, { date: "12/31/2026", item: "Tapcons", jobsite: "Quincy St", employee: "Andy Kreps", direction: "Out", qty: "1", notes: "Unit: box" }).consumablesLog.length, 1);
+assert.equal(envelope("employeeSaveTool", {}, "foreman-session").token, "");
 
 console.log("web logic tests passed");

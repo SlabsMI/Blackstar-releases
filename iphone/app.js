@@ -9,9 +9,11 @@ import {
   holdMovedTooFar, HOLD_MS, normalizeTheme, editLogPayload, editLogError, logDateInput,
   resolveConsumableScan, consumableSizeLabel, scanLogMode, scanLogAllowsReturn, scanLogJobsiteRequired, scanLogJobsiteValue,
   scanCameraSheet, addScanQueueItem, removeScanQueueItem, preserveScanBatch, scanBatchSheet, scanBatchError, scanBatchPayloads,
-} from "./logic.js?v=1.0.40";
+  snapshotVersion, isUnchangedPull, nextAutoSyncDelay, applyWriteSnapshot, failedBatchResults, batchFailureMessage,
+  optimisticToolPull, optimisticConsumableLogPull, optimisticLogEditPull, AUTO_SYNC_MS,
+} from "./logic.js?v=1.0.41";
 
-const VERSION = "1.0.40";
+const VERSION = "1.0.41";
 const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "C", "0", "⌫"];
 const state = {
   screen: "signin",
@@ -25,6 +27,8 @@ const state = {
   pinBusy: false,
   session: null,
   snapshot: null,
+  pull: null,
+  sinceVersion: "",
   tab: "tools",
   filter: "available",
   query: "",
@@ -77,18 +81,6 @@ function fetchWithTimeout(url, options = {}) {
   const timer = setTimeout(() => controller.abort(), 45000);
   return fetch(url, { ...options, signal: controller.signal }).finally(() => clearTimeout(timer));
 }
-async function apiGet(action) {
-  let response;
-  try {
-    response = await fetchWithTimeout(`${WEB_APP_URL}?action=${encodeURIComponent(action)}`, { redirect: "follow" });
-  } catch (error) {
-    if (error && error.name === "AbortError") throw new Error("The warehouse took too long.");
-    throw error;
-  }
-  if (!response.ok) throw new Error(`Warehouse returned ${response.status}`);
-  return readJson(response);
-}
-
 async function readJson(response) {
   try {
     return await response.json();
@@ -97,29 +89,69 @@ async function readJson(response) {
   }
 }
 async function apiPost(action, payload, session) {
+  const data = await postBody(envelope(action, payload, session));
+  if (data && data.ok === false && !data.needsPin) throw new Error(data.error || "The warehouse rejected that.");
+  return data;
+}
+
+async function postBody(body) {
   let response;
   try {
     response = await fetchWithTimeout(WEB_APP_URL, {
       method: "POST",
       headers: { "Content-Type": "text/plain;charset=UTF-8" },
-      body: JSON.stringify(envelope(action, payload, session)),
+      body: JSON.stringify(body),
       redirect: "follow",
     });
   } catch (error) {
-    if (error && error.name === "AbortError") throw new Error("The warehouse took too long.");
+    if (error && error.name === "AbortError") {
+      const timeout = new Error("The warehouse took too long.");
+      timeout.network = true;
+      throw timeout;
+    }
+    if (error) error.network = true;
     throw error;
   }
   if (!response.ok) throw new Error(`Warehouse returned ${response.status}`);
-  const data = await readJson(response);
-  if (data && data.ok === false && !data.needsPin) throw new Error(data.error || "The warehouse rejected that.");
+  return readJson(response);
+}
+
+async function apiPull({ sinceVersion, force } = {}) {
+  const body = { action: "pull", token: "", payload: {} };
+  if (sinceVersion) body.sinceVersion = sinceVersion;
+  if (force) body.force = true;
+  const data = await postBody(body);
+  if (data && data.ok === false) throw new Error(data.error || "The warehouse returned an error.");
   return data;
+}
+
+async function apiWrite(action, payload, session) {
+  const body = envelope(action, payload, session);
+  body.respond = "sections";
+  return postBody(body);
+}
+
+function rememberVersion(data) {
+  const version = snapshotVersion(data);
+  if (!version) return;
+  state.sinceVersion = version;
+  localStorage.setItem("blackstar.version", version);
+}
+
+function applyWriteResponse(data) {
+  rememberVersion(data);
+  const next = applyWriteSnapshot(state.pull, data);
+  if (next && next !== state.pull) applyPull(next);
+  else if (data?.syncedAt && state.snapshot) state.snapshot.syncedAt = data.syncedAt;
 }
 
 function applyPull(data) {
   const snap = parseSnapshot(data);
   if (!snap.ok) throw new Error(snap.error || "The warehouse returned an error.");
   state.snapshot = snap;
+  state.pull = data;
   localStorage.setItem("blackstar.pull", JSON.stringify(data));
+  rememberVersion(data);
   if (state.session) {
     const person = findRosterPerson(snap.roster, state.session.number);
     if (!person || !person.active) {
@@ -180,16 +212,58 @@ function resetSignedOutState() {
   stopScanner();
 }
 
-async function refresh() {
+let autoSyncDelay = AUTO_SYNC_MS;
+let autoSyncTimer = null;
+
+function scheduleAutoSync() {
+  clearTimeout(autoSyncTimer);
+  autoSyncTimer = setTimeout(() => { refresh({ auto: true }); }, autoSyncDelay);
+}
+
+function resetAutoSync() {
+  autoSyncDelay = AUTO_SYNC_MS;
+  scheduleAutoSync();
+}
+
+function noteSyncResult(changed) {
+  autoSyncDelay = nextAutoSyncDelay(autoSyncDelay, !changed);
+  scheduleAutoSync();
+}
+
+async function refresh(options = {}) {
+  const auto = options.auto === true;
   if (state.busy) return;
+  if (auto && (state.sheet || document.hidden)) {
+    scheduleAutoSync();
+    return;
+  }
   const epoch = state.saveEpoch;
   const seq = ++state.refreshSeq;
-  state.refreshing = true;
-  render();
+  if (!auto) {
+    state.refreshing = true;
+    render();
+  }
+  let painted = !auto;
   try {
-    const data = await apiGet("pull");
+    const data = auto && state.sinceVersion
+      ? await apiPull({ sinceVersion: state.sinceVersion })
+      : await apiPull({ force: true });
     if (!shouldApplyRefresh(epoch, state.saveEpoch) || seq !== state.refreshSeq || state.busy) return;
+    if (isUnchangedPull(data)) {
+      rememberVersion(data);
+      if (data.syncedAt && state.snapshot) {
+        state.snapshot.syncedAt = data.syncedAt;
+        if (state.pull) state.pull.syncedAt = data.syncedAt;
+      }
+      noteSyncResult(false);
+      if (!auto) {
+        state.banner = "";
+        painted = true;
+      }
+      return;
+    }
     applyPull(data);
+    noteSyncResult(true);
     state.banner = "";
     if (!shouldApplyRefresh(epoch, state.saveEpoch) || seq !== state.refreshSeq || state.busy) return;
     if (writeActionsEnabled(state.session)) {
@@ -201,13 +275,16 @@ async function refresh() {
     }
     if (!shouldApplyRefresh(epoch, state.saveEpoch) || seq !== state.refreshSeq || state.busy) return;
     if (state.session) await loadCerts();
+    painted = true;
   } catch (error) {
     if (shouldApplyRefresh(epoch, state.saveEpoch) && seq === state.refreshSeq && !state.busy) {
       state.banner = error.message || "Can't reach the warehouse.";
+      painted = true;
     }
+    if (auto) scheduleAutoSync();
   } finally {
     if (seq === state.refreshSeq) state.refreshing = false;
-    render();
+    if (painted || !auto) render();
   }
 }
 
@@ -1002,19 +1079,27 @@ async function checkout(form) {
     render();
     return;
   }
+  const payload = checkoutPayload(tool, jobsite, state.session.name, note);
+  const previous = state.pull;
+  const openSheet = state.sheet;
   state.busy = true;
   state.banner = "";
+  state.sheet = null;
+  if (previous) applyPull(optimisticToolPull(previous, payload));
   render();
   try {
-    await apiPost("employeeSaveTool", checkoutPayload(tool, jobsite, state.session.name, note), state.session.token);
+    const data = await apiWrite("employeeSaveTool", payload, state.session.token);
+    if (data && data.ok === false) throw new Error(data.error || "The warehouse rejected that.");
     state.saveEpoch += 1;
-    state.busy = false;
-    state.sheet = null;
+    applyWriteResponse(data);
+    resetAutoSync();
     showToast(`✓ Checked out ${tool.toolName}`);
-    await refresh();
   } catch (error) {
-    state.busy = false;
+    if (previous) applyPull(previous);
+    state.sheet = openSheet;
     state.banner = "Not saved — Retry";
+  } finally {
+    state.busy = false;
     render();
   }
 }
@@ -1041,19 +1126,27 @@ async function useItem(form) {
       return;
     }
   }
+  const payload = logPayload(item, qty, target, jobsite, state.session.name, note, todaySheetDate());
+  const previous = state.pull;
+  const openSheet = state.sheet;
   state.busy = true;
   state.banner = "";
+  state.sheet = null;
+  if (previous) applyPull(optimisticConsumableLogPull(previous, payload));
   render();
   try {
-    await apiPost("employeeLogConsumable", logPayload(item, qty, target, jobsite, state.session.name, note, todaySheetDate()), state.session.token);
+    const data = await apiWrite("employeeLogConsumable", payload, state.session.token);
+    if (data && data.ok === false) throw new Error(data.error || "The warehouse rejected that.");
     state.saveEpoch += 1;
-    state.busy = false;
-    state.sheet = null;
+    applyWriteResponse(data);
+    resetAutoSync();
     showToast(`✓ Logged ${formatQuantity(qty)} of ${item.name}`);
-    await refresh();
   } catch (error) {
-    state.busy = false;
+    if (previous) applyPull(previous);
+    state.sheet = openSheet;
     state.banner = "Not saved — Retry";
+  } finally {
+    state.busy = false;
     render();
   }
 }
@@ -1097,7 +1190,7 @@ document.addEventListener("click", async (event) => {
   if (act === "signin") signIn();
   if (act === "pin-back") { state.screen = "signin"; state.pending = null; render(); }
   if (act === "pin-next") finishPin();
-  if (act === "refresh") refresh();
+  if (act === "refresh") { resetAutoSync(); refresh(); }
   if (act === "reload") location.reload();
   if (act === "signout") { saveSession(null); resetSignedOutState(); state.screen = "signin"; state.settings = false; state.tab = "tools"; render(); }
   if (event.target.dataset.filter) { state.filter = event.target.dataset.filter; render(); }
@@ -1250,18 +1343,24 @@ document.addEventListener("click", async (event) => {
     const tool = state.snapshot.tools.find((row) => row.id === el.dataset.id);
     if (!tool) return;
     if (!confirm(`Return ${tool.toolName} to the warehouse?`)) return;
+    const payload = returnPayload(tool);
+    const previous = state.pull;
     state.busy = true;
     state.banner = "";
+    if (previous) applyPull(optimisticToolPull(previous, payload));
     render();
     try {
-      await apiPost("employeeSaveTool", returnPayload(tool), state.session.token);
+      const data = await apiWrite("employeeSaveTool", payload, state.session.token);
+      if (data && data.ok === false) throw new Error(data.error || "The warehouse rejected that.");
       state.saveEpoch += 1;
-      state.busy = false;
+      applyWriteResponse(data);
+      resetAutoSync();
       showToast(`✓ Returned ${tool.toolName}`);
-      await refresh();
     } catch (error) {
-      state.busy = false;
+      if (previous) applyPull(previous);
       state.banner = "Not saved — Retry";
+    } finally {
+      state.busy = false;
       render();
     }
   }
@@ -1444,34 +1543,60 @@ async function saveBatchTools() {
     render();
     return;
   }
+  const items = tools.map((tool) => checkoutPayload(tool, jobsite, state.session.name, note));
+  const previous = state.pull;
+  const requestId = state.sheet.requestId || crypto.randomUUID();
+  state.sheet.requestId = requestId;
   state.busy = true;
   state.banner = "";
+  if (previous) {
+    let next = previous;
+    items.forEach((payload) => { next = optimisticToolPull(next, payload); });
+    applyPull(next);
+  }
   render();
-  let updated = 0;
   try {
-    for (const tool of tools) {
-      await apiPost("employeeSaveTool", checkoutPayload(tool, jobsite, state.session.name, note), state.session.token);
-      updated++;
-    }
-    state.saveEpoch += 1;
-    state.busy = false;
-    state.sheet = null;
-    clearSelect();
-    showToast(batchToolsMessage(updated, tools.length));
-    await refresh();
+    const data = await writeBatch("employeeSaveToolsBatch", { requestId, items }, state.session.token);
+    finishToolBatch(data, tools.length, previous);
   } catch (error) {
+    if (previous) applyPull(previous);
+    state.banner = error.message || "Not saved — Retry";
+  } finally {
     state.busy = false;
-    if (updated === 0) state.banner = "Not saved — Retry";
-    else {
-      state.saveEpoch += 1;
-      state.sheet = null;
-      clearSelect();
-      showToast(batchToolsMessage(updated, tools.length));
-      await refresh();
-      return;
-    }
     render();
   }
+}
+
+async function writeBatch(action, payload, session) {
+  try {
+    return await apiWrite(action, payload, session);
+  } catch (error) {
+    if (!error?.network) throw error;
+    return apiWrite(action, payload, session);
+  }
+}
+
+function finishToolBatch(data, attempted, previous) {
+  const failed = failedBatchResults(data);
+  if (data?.ok === false && !failed.length) {
+    if (previous) applyPull(previous);
+    throw new Error(data.error || "The warehouse rejected that.");
+  }
+  state.saveEpoch += 1;
+  applyWriteResponse(data);
+  resetAutoSync();
+  const saved = Number(data?.savedCount);
+  const updated = Number.isFinite(saved) ? saved : attempted - failed.length;
+  if (failed.length) {
+    state.sheet = null;
+    state.banner = batchFailureMessage(data) || data?.error || "Some tools were not saved.";
+    showToast(batchToolsMessage(updated, attempted));
+    return;
+  }
+  state.sheet = null;
+  clearSelect();
+  if (state.sheet) state.sheet.requestId = "";
+  showToast(batchToolsMessage(updated, attempted));
 }
 
 async function returnBatchTools() {
@@ -1483,30 +1608,38 @@ async function returnBatchTools() {
     return;
   }
   if (!confirm(`Return ${tools.length} tools to the warehouse?`)) return;
+  const items = tools.map((tool) => returnPayload(tool));
+  const previous = state.pull;
+  const requestId = state.batchRequestId || crypto.randomUUID();
+  state.batchRequestId = requestId;
   state.busy = true;
   state.banner = "";
+  if (previous) {
+    let next = previous;
+    items.forEach((payload) => { next = optimisticToolPull(next, payload); });
+    applyPull(next);
+  }
   render();
-  let updated = 0;
   try {
-    for (const tool of tools) {
-      await apiPost("employeeSaveTool", returnPayload(tool), state.session.token);
-      updated++;
-    }
+    const data = await writeBatch("employeeSaveToolsBatch", { requestId, items }, state.session.token);
+    const failed = failedBatchResults(data);
+    if (data?.ok === false && !failed.length) throw new Error(data.error || "The warehouse rejected that.");
     state.saveEpoch += 1;
-    state.busy = false;
-    clearSelect();
-    showToast(batchToolsMessage(updated, tools.length));
-    await refresh();
-  } catch (error) {
-    state.busy = false;
-    if (updated === 0) state.banner = "Not saved — Retry";
+    applyWriteResponse(data);
+    resetAutoSync();
+    const saved = Number(data?.savedCount);
+    const updated = Number.isFinite(saved) ? saved : tools.length - failed.length;
+    if (failed.length) state.banner = batchFailureMessage(data);
     else {
-      state.saveEpoch += 1;
       clearSelect();
-      showToast(batchToolsMessage(updated, tools.length));
-      await refresh();
-      return;
+      state.batchRequestId = "";
     }
+    showToast(batchToolsMessage(updated, tools.length));
+  } catch (error) {
+    if (previous) applyPull(previous);
+    state.banner = error.message || "Not saved — Retry";
+  } finally {
+    state.busy = false;
     render();
   }
 }
@@ -1529,35 +1662,60 @@ async function logBatchItems() {
     render();
     return;
   }
+  const payloads = items.map((item) => logPayload(item, Number(quantities[item.sheetRow]), "jobsite", jobsite, state.session.name, note, todaySheetDate()));
+  const previous = state.pull;
+  const requestId = state.sheet.requestId || crypto.randomUUID();
+  state.sheet.requestId = requestId;
   state.busy = true;
   state.banner = "";
+  if (previous) {
+    let next = previous;
+    payloads.forEach((payload) => { next = optimisticConsumableLogPull(next, payload); });
+    applyPull(next);
+  }
   render();
-  let logged = 0;
   try {
-    for (const item of items) {
-      const qty = Number(quantities[item.sheetRow]);
-      await apiPost("employeeLogConsumable", logPayload(item, qty, "jobsite", jobsite, state.session.name, note, todaySheetDate()), state.session.token);
-      logged++;
-    }
-    state.saveEpoch += 1;
-    state.busy = false;
-    state.sheet = null;
-    clearSelect();
-    showToast(batchConsumablesMessage(logged, items.length));
-    await refresh();
+    const data = await writeBatch("employeeLogConsumablesBatch", { requestId, items: payloads }, state.session.token);
+    finishConsumableBatch(data, items, previous);
   } catch (error) {
+    if (previous) applyPull(previous);
+    state.banner = error.message || "Not saved — Retry";
+  } finally {
     state.busy = false;
-    if (logged === 0) state.banner = "Not saved — Retry";
-    else {
-      state.saveEpoch += 1;
-      state.sheet = null;
-      clearSelect();
-      showToast(batchConsumablesMessage(logged, items.length));
-      await refresh();
-      return;
-    }
     render();
   }
+}
+
+function finishConsumableBatch(data, items, previous) {
+  const failed = failedBatchResults(data);
+  if (data?.ok === false && !failed.length) {
+    if (previous) applyPull(previous);
+    throw new Error(data.error || "The warehouse rejected that.");
+  }
+  state.saveEpoch += 1;
+  applyWriteResponse(data);
+  resetAutoSync();
+  const saved = Number(data?.savedCount);
+  const logged = Number.isFinite(saved) ? saved : items.length - failed.length;
+  if (failed.length) {
+    const failedIndexes = new Set(failed.map((row) => row.index));
+    const remaining = items.filter((_, index) => failedIndexes.has(index));
+    const quantities = {};
+    remaining.forEach((item) => { quantities[item.sheetRow] = state.sheet?.quantities?.[item.sheetRow] ?? "1"; });
+    if (state.sheet) {
+      state.sheet.items = remaining.length ? remaining : state.sheet.items;
+      state.sheet.quantities = quantities;
+      state.sheet.requestId = "";
+      state.sheet.error = batchFailureMessage(data);
+      state.sheet.progress = "";
+    }
+    state.banner = batchFailureMessage(data) || "Some consumables were not saved.";
+    showToast(batchConsumablesMessage(logged, items.length));
+    return;
+  }
+  state.sheet = null;
+  clearSelect();
+  showToast(batchConsumablesMessage(logged, items.length));
 }
 
 async function saveLogEdit() {
@@ -1579,21 +1737,28 @@ async function saveLogEdit() {
     return;
   }
   const payload = editLogPayload(state.sheet.entry, fields);
+  const previous = state.pull;
   state.busy = true;
   state.sheet.error = "";
+  const openSheet = state.sheet;
+  state.sheet = null;
+  if (previous) applyPull(optimisticLogEditPull(previous, payload));
   render();
   try {
-    const data = await apiPost("employeeUpdateConsumableLog", payload, state.session.token);
+    const data = await apiWrite("employeeUpdateConsumableLog", payload, state.session.token);
+    if (data && data.ok === false) throw new Error(data.error || "The warehouse rejected that.");
     state.saveEpoch += 1;
-    state.busy = false;
-    state.sheet = null;
-    if (data && (data.consumablesLog || data.tracker || data.consumables)) applyPull(data);
+    applyWriteResponse(data);
+    resetAutoSync();
     showToast("✓ Updated log entry");
-    render();
-    if (!(data && (data.consumablesLog || data.tracker))) await refresh();
+    if (!applyWriteSnapshot(previous, data)) await refresh();
   } catch (error) {
-    state.busy = false;
+    if (previous) applyPull(previous);
+    state.sheet = openSheet;
     if (state.sheet) state.sheet.error = error.message || "Not saved — Retry";
+    state.banner = error.message || "Not saved — Retry";
+  } finally {
+    state.busy = false;
     render();
   }
 }
@@ -1789,47 +1954,36 @@ async function submitScanBatch() {
   }
   const items = state.sheet.items || [];
   const payloads = scanBatchPayloads(state.sheet, state.session.name, todaySheetDate(), state.session);
+  const previous = state.pull;
+  const requestId = state.sheet.requestId || crypto.randomUUID();
+  state.sheet.requestId = requestId;
   state.busy = true;
   state.sheet.error = "";
-  state.sheet.progress = `Saving 1 of ${items.length}…`;
+  state.sheet.progress = "Saving…";
+  if (previous) {
+    let next = previous;
+    payloads.forEach((payload) => { next = optimisticConsumableLogPull(next, payload); });
+    applyPull(next);
+  }
   render();
-  let logged = 0;
   try {
-    for (const payload of payloads) {
-      state.sheet.progress = `Saving ${logged + 1} of ${payloads.length}…`;
-      render();
-      await apiPost("employeeLogConsumable", payload, state.session.token);
-      logged++;
-    }
-    state.saveEpoch += 1;
-    state.busy = false;
-    state.sheet = null;
-    showToast(batchConsumablesMessage(logged, payloads.length));
-    await refresh();
+    const data = await writeBatch("employeeLogConsumablesBatch", { requestId, items: payloads }, state.session.token);
+    finishConsumableBatch(data, items, previous);
   } catch (error) {
-    state.busy = false;
-    if (logged === 0) {
-      if (state.sheet) {
-        state.sheet.progress = "";
-        state.sheet.error = error.message || "Not saved — Retry";
-      }
-      render();
-      return;
+    if (previous) applyPull(previous);
+    if (state.sheet) {
+      state.sheet.progress = "";
+      state.sheet.error = error.message || "Not saved — Retry";
     }
-    state.saveEpoch += 1;
-    const remaining = items.slice(logged);
-    const quantities = {};
-    remaining.forEach((item) => { quantities[item.sheetRow] = state.sheet.quantities?.[item.sheetRow] ?? "1"; });
-    state.sheet.items = remaining;
-    state.sheet.quantities = quantities;
-    state.sheet.progress = "";
-    state.sheet.error = `${batchConsumablesMessage(logged, payloads.length)}. ${error.message || "Not saved — Retry"}`;
+  } finally {
+    state.busy = false;
     render();
   }
 }
 
 applyTheme(localStorage.getItem("blackstar.theme"));
 state.session = loadSession();
+state.sinceVersion = localStorage.getItem("blackstar.version") || "";
 const cached = loadCache();
 if (cached) {
   try { applyPull(cached); } catch { /* ignore a stale cache */ }
@@ -1847,3 +2001,14 @@ if (state.session && !state.session.token) {
 } else if (state.session) state.screen = "app";
 render();
 refresh();
+scheduleAutoSync();
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) return;
+  resetAutoSync();
+  refresh({ auto: true });
+});
+window.addEventListener("focus", () => {
+  resetAutoSync();
+  refresh({ auto: true });
+});
+document.addEventListener("pointerdown", () => { resetAutoSync(); }, { passive: true });

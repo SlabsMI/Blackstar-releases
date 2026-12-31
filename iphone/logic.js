@@ -1078,4 +1078,114 @@ export function visibleForemanRequests(requests, today) {
   };
 }
 
+export const AUTO_SYNC_MS = 15000;
+export const AUTO_SYNC_MAX_MS = 120000;
+
+export const PULL_SECTION_FIELDS = {
+  tools: ["tracker", "summary", "warehouse", "history"],
+  consumables: ["consumables", "consumablesLog", "reorder", "currentJobs", "costSummary"],
+  completed: ["completedJobs", "completedJobTabs"],
+  directory: ["employees", "appUpdates", "foremen", "staff"],
+};
+
+export function snapshotVersion(data) {
+  return String(data?.dataVersion || data?.version || "").trim();
+}
+
+export function isUnchangedPull(data) {
+  return data?.ok !== false && data?.unchanged === true;
+}
+
+export function nextAutoSyncDelay(currentDelay, unchanged) {
+  if (!unchanged) return AUTO_SYNC_MS;
+  const current = Number(currentDelay) > 0 ? Number(currentDelay) : AUTO_SYNC_MS;
+  return Math.min(AUTO_SYNC_MAX_MS, current * 2);
+}
+
+export function mergePartialPull(current, response) {
+  const next = { ...(current || {}) };
+  const sections = Array.isArray(response?.changedSections) ? response.changedSections : [];
+  const fields = sections.length
+    ? sections.flatMap((section) => PULL_SECTION_FIELDS[section] || [])
+    : Object.values(PULL_SECTION_FIELDS).flat();
+  fields.forEach((field) => {
+    if (response && Object.prototype.hasOwnProperty.call(response, field)) next[field] = response[field];
+  });
+  if (response?.syncedAt) next.syncedAt = response.syncedAt;
+  const version = snapshotVersion(response);
+  if (version) {
+    next.version = response.version || version;
+    next.dataVersion = response.dataVersion || version;
+  }
+  if (response?.sectionVersions) next.sectionVersions = response.sectionVersions;
+  next.ok = true;
+  return next;
+}
+
+export function applyWriteSnapshot(current, response) {
+  if (response?.partial === true) return mergePartialPull(current, response);
+  if (response && (response.tracker || response.consumables || response.consumablesLog || response.staff || response.employees)) {
+    return response;
+  }
+  return current || null;
+}
+
+export function failedBatchResults(response) {
+  return (response?.results || []).filter((row) => row && row.ok === false);
+}
+
+export function batchFailureMessage(response) {
+  const failed = failedBatchResults(response);
+  if (!failed.length) return "";
+  return failed.map((row) => {
+    const label = row.toolCode || row.item || `Item ${Number(row.index) + 1}`;
+    return `${label}: ${row.error || "Not saved"}`;
+  }).join(" ");
+}
+
+export function optimisticToolPull(raw, payload) {
+  const sheetRow = Number(payload?.sheetRow);
+  const tracker = (raw?.tracker || []).map((row, index) => {
+    if (index + 1 !== sheetRow) return row;
+    const next = Array.isArray(row) ? row.slice() : [];
+    next[2] = payload.jobsite;
+    next[3] = payload.employee;
+    next[4] = payload.notes;
+    return next;
+  });
+  return { ...(raw || {}), tracker };
+}
+
+export function optimisticConsumableLogPull(raw, payload) {
+  const log = Array.isArray(raw?.consumablesLog) ? raw.consumablesLog.slice() : [];
+  log.push([
+    payload?.date || "",
+    payload?.item || "",
+    payload?.jobsite || "",
+    payload?.employee || "",
+    payload?.direction || "",
+    payload?.qty ?? "",
+    "",
+    payload?.notes || "",
+  ]);
+  return { ...(raw || {}), consumablesLog: log };
+}
+
+export function optimisticLogEditPull(raw, payload) {
+  const sheetRow = Number(payload?.row);
+  const log = (raw?.consumablesLog || []).map((row, index) => {
+    if (index + 1 !== sheetRow) return row;
+    const next = Array.isArray(row) ? row.slice() : [];
+    next[0] = payload.date;
+    next[1] = payload.item;
+    next[2] = payload.jobsite;
+    next[3] = payload.employee;
+    next[4] = payload.direction;
+    next[5] = payload.qty;
+    next[7] = payload.notes;
+    return next;
+  });
+  return { ...(raw || {}), consumablesLog: log };
+}
+
 export { WEB_APP_URL, SEP, INVALID };
