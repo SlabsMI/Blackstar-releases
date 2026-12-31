@@ -192,6 +192,17 @@ export const CONSUMABLE_QR_GROUP_PREFIX = "BLACKSTAR:CONSUMABLE-GROUP:";
 export const CONSUMABLE_QR_NOT_FOUND = "Item not found in Consumables Inventory";
 export const CONSUMABLE_QR_GROUP_EMPTY = "No matching sizes in Consumables Inventory";
 
+export function canonicalConsumableName(name) {
+  const text = String(name || "").trim();
+  const key = text.toLowerCase().replace(/[’']/g, "'");
+  if (key === "titebond l wood glue" || key === "titebond i wood glue") return "Titebond I Wood Glue";
+  return text;
+}
+
+export function consumableNamesMatch(left, right) {
+  return canonicalConsumableName(left).toLowerCase() === canonicalConsumableName(right).toLowerCase();
+}
+
 export function parseConsumableQr(raw) {
   const text = String(raw || "").trim();
   if (!text) return "";
@@ -203,8 +214,9 @@ export function parseConsumableQr(raw) {
 export function matchConsumableQr(items, raw) {
   const name = parseConsumableQr(raw);
   if (!name) return { ok: false, error: CONSUMABLE_QR_NOT_FOUND, name: "" };
-  const needle = name.toLowerCase();
-  const item = (items || []).find((row) => String(row?.name || "").trim().toLowerCase() === needle) || null;
+  const item = (items || []).find((row) => String(row?.name || "").trim().toLowerCase() === name.toLowerCase())
+    || (items || []).find((row) => consumableNamesMatch(row?.name, name))
+    || null;
   if (!item) return { ok: false, error: CONSUMABLE_QR_NOT_FOUND, name };
   return { ok: true, item, name: item.name };
 }
@@ -232,6 +244,8 @@ export const CONSUMABLE_QR_GROUPS = [
   { name: "Hammer Drill Bits", members: ["3/16\" x 6\" SDS Bit", "1/4\" x 6\" SDS Bit"] },
   { name: "Drill Bits", members: ["1/8\" Drill Bit", "9/64\" Drill Bit", "5/32\" Drill Bit", "11/64\" Drill Bit", "3/16\" Drill Bit", "7/32\" Drill Bit", "15/64\" Drill Bit", "1/4\" Drill Bit", "17/64\" Drill Bit", "9/32\" Drill Bit", "19/64\" Drill Bit", "5/16\" Drill Bit", "21/64\" Drill Bit", "23/64\" Drill Bit", "3/8\" Drill Bit", "1/2\" Drill Bit", "3/4\" Drill Bit"] },
   { name: "Phillips/Torx Bits", members: ["Phillips #2 Screwdriver Bit", "Phillips #3 Screwdriver Bit", "T-10 Screwdriver Bit", "T-15 Screwdriver Bit", "T-20 Screwdriver Bit", "T-25 Screwdriver Bit"] },
+  { name: "Wood Glue", members: ["Titebond l Wood Glue", "Titebond I Wood Glue"] },
+  { name: "Sandpaper", members: ["60 Grit Orbital Sandpaper", "80 Grit Orbital Sandpaper", "120 Grit Orbital Sandpaper", "220 Grit Orbital Sandpaper", "320 Grit Orbital Sandpaper"] },
 ];
 
 export const CONSUMABLE_QR_SINGLES = [
@@ -304,7 +318,8 @@ export function matchConsumableGroupMembers(items, group) {
   const members = [];
   (group?.members || []).forEach((memberName) => {
     const needle = String(memberName || "").trim().toLowerCase();
-    const item = (items || []).find((row) => String(row?.name || "").trim().toLowerCase() === needle);
+    const item = (items || []).find((row) => String(row?.name || "").trim().toLowerCase() === needle)
+      || (items || []).find((row) => consumableNamesMatch(row?.name, memberName));
     if (item) members.push(item);
   });
   return members;
@@ -812,7 +827,48 @@ export function parseSnapshot(data) {
     costSummary: data?.costSummary || [],
     completedJobs: data?.completedJobs || [],
     completedJobTabs: data?.completedJobTabs || [],
+    history: parseToolHistory(data?.history),
+    reorder: parseReorder(data?.reorder),
+    warehouse: data?.warehouse || [],
   };
+}
+
+export function parseToolHistory(table) {
+  const rows = [];
+  (table || []).forEach((row, index) => {
+    if (index === 0) return;
+    const date = String(row?.[0] || "").trim();
+    const code = String(row?.[2] || "").trim();
+    if (!date && !code) return;
+    rows.push({
+      date,
+      toolName: String(row?.[1] || "").trim(),
+      toolCode: code,
+      jobsite: String(row?.[3] || "").trim(),
+      employee: String(row?.[4] || "").trim(),
+    });
+  });
+  return rows.reverse();
+}
+
+export function parseReorder(table) {
+  const rows = [];
+  (table || []).forEach((row, index) => {
+    if (index === 0) return;
+    const name = String(row?.[0] || "").trim();
+    if (!name || name.toLowerCase() === "item") return;
+    const qty = String(row?.[4] || "").trim();
+    rows.push({
+      name,
+      unit: String(row?.[1] || "").trim(),
+      onHand: String(row?.[2] || "").trim(),
+      reorderPoint: String(row?.[3] || "").trim(),
+      qtyToOrder: qty,
+      lastReceived: String(row?.[5] || "").trim(),
+      needsReorder: Boolean(qty && qty !== "0"),
+    });
+  });
+  return rows;
 }
 
 export function parseMoney(raw) {
@@ -1640,6 +1696,105 @@ export function optimisticLogEditPull(raw, payload) {
     return next;
   });
   return { ...(raw || {}), consumablesLog: log };
+}
+
+export const TOOL_QR_PREFIX = "BLACKSTAR:TOOL:";
+export const TOOL_QR_GROUP_PREFIX = "BLACKSTAR:TOOL-GROUP:";
+export const TOOL_QR_NOT_FOUND = "That QR code is not a tool group or tool sticker.";
+export const TOOL_BASKET_BLOCKED = "Broken and missing tools cannot be added to the basket.";
+export const TOOL_BASKET_DUPLICATE = "That tool is already in the basket.";
+
+export const TOOL_QR_GROUPS = [
+  { name: "15ga Nailers", payload: "BLACKSTAR:TOOL-GROUP:15ga Nailers", categories: ["15GA FINISH NAILERS"] },
+  { name: "16ga Nailers", payload: "BLACKSTAR:TOOL-GROUP:16ga Nailers", categories: ["16GA FINISH NAILERS"] },
+  { name: "18ga Nailers", payload: "BLACKSTAR:TOOL-GROUP:18ga Nailers", categories: ["18GA FINISH NAILERS"] },
+  { name: "23ga Nailers", payload: "BLACKSTAR:TOOL-GROUP:23ga Nailers", categories: ["23GA PIN NAILERS"] },
+  { name: "Framing Nailers", payload: "BLACKSTAR:TOOL-GROUP:Framing Nailers", categories: ["FRAMING NAILERS", "PLACEMENT NAILER", "PALM NAILER"] },
+  { name: "Circular Saws", payload: "BLACKSTAR:TOOL-GROUP:Circular Saws", categories: ["CIRCULAR SAWS"] },
+  { name: "Sawzalls", payload: "BLACKSTAR:TOOL-GROUP:Sawzalls", categories: ["SAWZALLS"] },
+  { name: "Ramset", payload: "BLACKSTAR:TOOL-GROUP:Ramset", categories: ["RAMSETS"] },
+  { name: "Staplers", payload: "BLACKSTAR:TOOL-GROUP:Staplers", categories: ["STAPLERS"] },
+  { name: "Hammer Drills", payload: "BLACKSTAR:TOOL-GROUP:Hammer Drills", categories: ["HAMMER DRILLS"] },
+  { name: "Coil Nailers", payload: "BLACKSTAR:TOOL-GROUP:Coil Nailers", categories: ["COIL NAILERS"] },
+  { name: "Track Saws & Tracks", payload: "BLACKSTAR:TOOL-GROUP:Track Saws & Tracks", categories: ["TRACK SAWS", "55IN TRACK SAW TRACKS", "106IN TRACK SAW TRACKS"] },
+  { name: "Impacts/Shears", payload: "BLACKSTAR:TOOL-GROUP:Impacts/Shears", categories: ["DRILLS/IMPACTS", "SHEARS", "RIGHT ANGLE DRILLS"], aliases: ["Drills/Impacts", "BLACKSTAR:TOOL-GROUP:Drills/Impacts"] },
+  { name: "Jig Saws", payload: "BLACKSTAR:TOOL-GROUP:Jig Saws", categories: ["JIG SAWS"] },
+  { name: "Sanders", payload: "BLACKSTAR:TOOL-GROUP:Sanders", categories: ["ORBITAL SANDERS", "BELT SANDERS"] },
+  { name: "4' Ladder", payload: "BLACKSTAR:TOOL-GROUP:4' Ladder", categories: ["4' STEP LADDERS"] },
+  { name: "6' Ladder", payload: "BLACKSTAR:TOOL-GROUP:6' Ladder", categories: ["6' STEP LADDERS"] },
+  { name: "8' Ladder", payload: "BLACKSTAR:TOOL-GROUP:8' Ladder", categories: ["8' STEP LADDERS"] },
+  { name: "10' Ladder", payload: "BLACKSTAR:TOOL-GROUP:10' Ladder", categories: ["10' STEP LADDERS"] },
+  { name: "12' Ladder", payload: "BLACKSTAR:TOOL-GROUP:12' Ladder", categories: ["12' STEP LADDERS"] },
+  { name: "Extension Ladders", payload: "BLACKSTAR:TOOL-GROUP:Extension Ladders", categories: ["16' EXTENSION LADDERS", "24' EXTENSION LADDERS", "32' EXTENSION LADDERS"] },
+  { name: "Gang Boxes", payload: "BLACKSTAR:TOOL-GROUP:Gang Boxes", categories: ["GANG BOXES"] },
+  { name: "Generators", payload: "BLACKSTAR:TOOL-GROUP:Generators", categories: ["GENERATORS"] },
+  { name: "Board Carts", payload: "BLACKSTAR:TOOL-GROUP:Board Carts", categories: ["BOARD CARTS"] },
+  { name: "Utility Cart", payload: "BLACKSTAR:TOOL-GROUP:Utility Cart", categories: ["UTILITY CARTS"] },
+  { name: "Grinders", payload: "BLACKSTAR:TOOL-GROUP:Grinders", categories: ["GRINDERS"] },
+  { name: "Table Saw", payload: "BLACKSTAR:TOOL-GROUP:Table Saw", categories: ["TABLE SAWS"] },
+  { name: "Miter Saws", payload: "BLACKSTAR:TOOL-GROUP:Miter Saws", categories: ["MITER SAWS"] },
+  { name: "Miter Saw Stands", payload: "BLACKSTAR:TOOL-GROUP:Miter Saw Stands", categories: ["MITER SAW STANDS"] },
+  { name: "Step Ups", payload: "BLACKSTAR:TOOL-GROUP:Step Ups", categories: ["STEP UPS / 2 STEP LADDERS"] },
+];
+
+function toolQrKey(raw) {
+  return String(raw || "").trim().replace(/[\u2018\u2019\u02BC]/g, "'").toLowerCase();
+}
+
+export function findToolQrGroup(raw) {
+  const needle = toolQrKey(raw);
+  if (!needle) return null;
+  return TOOL_QR_GROUPS.find((group) => toolQrKey(group.name) === needle || toolQrKey(group.payload) === needle || (group.aliases || []).some((alias) => toolQrKey(alias) === needle)) || null;
+}
+
+export function toolsInQrGroup(tools, group) {
+  if (!group) return [];
+  const cats = new Set((group.categories || []).map((name) => toolQrKey(name)));
+  return (tools || []).filter((tool) => cats.has(toolQrKey(tool.category)));
+}
+
+export function toolScanBlocked(tool) {
+  const job = String(tool?.jobsite || "").toLowerCase();
+  return job.includes("broken") || job.includes("missing") || job.includes("repair");
+}
+
+export function parseToolQr(raw) {
+  const text = String(raw || "").trim();
+  if (!text.toLowerCase().startsWith(TOOL_QR_PREFIX.toLowerCase())) return "";
+  if (text.toLowerCase().startsWith(TOOL_QR_GROUP_PREFIX.toLowerCase())) return "";
+  return text.slice(TOOL_QR_PREFIX.length).trim();
+}
+
+export function resolveToolScan(tools, raw) {
+  const text = String(raw || "").trim();
+  if (/blackstar:consumable/i.test(text)) return { ok: false, kind: "consumable", error: "Consumable stickers are scanned from Stock." };
+  const group = findToolQrGroup(text);
+  if (group) return { ok: true, kind: "group", group, tools: toolsInQrGroup(tools, group) };
+  const code = parseToolQr(text) || text;
+  const tool = (tools || []).find((row) => toolQrKey(row.toolCode) === toolQrKey(code) || toolQrKey(row.toolName) === toolQrKey(code));
+  if (!tool) return { ok: false, kind: "tool", error: TOOL_QR_NOT_FOUND };
+  return { ok: true, kind: "tool", tool };
+}
+
+export function addToolToBasket(basket, tool) {
+  if (!tool) return { ok: false, error: TOOL_QR_NOT_FOUND, basket: basket || [] };
+  if (toolScanBlocked(tool)) return { ok: false, error: TOOL_BASKET_BLOCKED, basket: basket || [] };
+  if ((basket || []).some((row) => row.id === tool.id)) return { ok: false, error: TOOL_BASKET_DUPLICATE, basket: basket || [] };
+  return { ok: true, basket: [...(basket || []), tool] };
+}
+
+export function managerSessionExpired(session, now = Date.now()) {
+  if (!session || session.mode !== "manager") return false;
+  if (!String(session.managerToken || "").trim()) return true;
+  if (!session.expiresAt) return false;
+  const at = Date.parse(session.expiresAt);
+  return Number.isFinite(at) && at <= now;
+}
+
+export function managerWriteBody(action, payload, managerToken) {
+  const body = { action, payload: payload || {}, respond: "sections" };
+  if (managerToken) body.managerToken = managerToken;
+  return body;
 }
 
 export { WEB_APP_URL, SEP, INVALID };
