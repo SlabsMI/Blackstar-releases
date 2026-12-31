@@ -312,7 +312,13 @@ dialog::backdrop { background: rgba(15, 23, 42, 0.35); }
 .size-choice strong { display: block; font-size: 20px; line-height: 1.2; overflow-wrap: anywhere; }
 .size-choice small { display: block; color: var(--muted); margin-top: 2px; overflow-wrap: anywhere; }
 .report-tabs { flex-wrap: wrap; }
-.report-tabs button { flex: 1 1 40%; font-size: 12px; }
+.report-tabs button { flex: 1 1 30%; font-size: 12px; }
+.period-picker, .cost-views, .compare-filter { flex-wrap: wrap; }
+.period-picker button, .cost-views button, .compare-filter button { flex: 1 1 30%; font-size: 12px; }
+.period-stepper { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 4px 16px 8px; }
+.period-stepper strong { flex: 1; text-align: center; font-size: 18px; overflow-wrap: anywhere; }
+.period-stepper button { min-width: 44px; min-height: 44px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--strong); font-size: 24px; }
+.compare-month b { flex: 0 0 auto; }
 .kpi-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 8px 16px; }
 .kpi { background: var(--card); border: 1px solid var(--line); border-top: 2px solid var(--gold); border-radius: 12px; padding: 10px 12px; min-width: 0; }
 .kpi span, .kpi small, .fact-grid span { display: block; color: var(--muted); font-size: 12px; }
