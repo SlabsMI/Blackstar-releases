@@ -972,12 +972,175 @@ function costSummaryTables(grid) {
   return { jobs, employees, missing, grand };
 }
 
+const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const MONTH_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function isoParts(iso) {
+  const match = String(iso || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return null;
+  return { y: Number(match[1]), m: Number(match[2]), d: Number(match[3]) };
+}
+
+function toIso(year, month, day) {
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}-${String(date.getUTCDate()).padStart(2, "0")}`;
+}
+
+function addDaysIso(iso, days) {
+  const parts = isoParts(iso);
+  if (!parts) return "";
+  return toIso(parts.y, parts.m, parts.d + days);
+}
+
+function shiftMonth(year, month, delta) {
+  const index = year * 12 + (month - 1) + delta;
+  const nextYear = Math.floor(index / 12);
+  const nextMonth = ((index % 12) + 12) % 12 + 1;
+  return { y: nextYear, m: nextMonth };
+}
+
+function mondayOffset(iso) {
+  const parts = isoParts(iso);
+  if (!parts) return 0;
+  return (new Date(Date.UTC(parts.y, parts.m - 1, parts.d)).getUTCDay() + 6) % 7;
+}
+
+function shortDay(iso) {
+  const parts = isoParts(iso);
+  if (!parts) return "";
+  return `${MONTH_SHORT[parts.m - 1]} ${parts.d}`;
+}
+
+export function periodDateRange(type, today, offset = 0) {
+  const anchor = logDateInput(today) || String(today || "");
+  const parts = isoParts(anchor);
+  const shift = Number(offset) || 0;
+  if (!parts || type === "all" || !type) return { type: "all", start: "", end: "", label: "All time" };
+  if (type === "week") {
+    const start = addDaysIso(anchor, -mondayOffset(anchor) + shift * 7);
+    const end = addDaysIso(start, 6);
+    const startParts = isoParts(start);
+    const endParts = isoParts(end);
+    const label = startParts.y === endParts.y
+      ? `${shortDay(start)} – ${shortDay(end)}, ${startParts.y}`
+      : `${shortDay(start)}, ${startParts.y} – ${shortDay(end)}, ${endParts.y}`;
+    return { type, start, end, label };
+  }
+  if (type === "month") {
+    const startParts = shiftMonth(parts.y, parts.m, shift);
+    const start = toIso(startParts.y, startParts.m, 1);
+    const end = toIso(startParts.y, startParts.m + 1, 0);
+    return { type, start, end, label: `${MONTH_NAMES[startParts.m - 1]} ${startParts.y}` };
+  }
+  if (type === "quarter") {
+    const quarterIndex = Math.floor((parts.m - 1) / 3) + shift;
+    const startParts = shiftMonth(parts.y, 1, quarterIndex * 3);
+    const start = toIso(startParts.y, startParts.m, 1);
+    const end = toIso(startParts.y, startParts.m + 3, 0);
+    const quarter = Math.floor((startParts.m - 1) / 3) + 1;
+    return { type, start, end, label: `Q${quarter} ${startParts.y}` };
+  }
+  if (type === "year") {
+    const year = parts.y + shift;
+    return { type, start: `${year}-01-01`, end: `${year}-12-31`, label: String(year) };
+  }
+  return { type: "all", start: "", end: "", label: "All time" };
+}
+
+function jobStatusSets(snapshot) {
+  return {
+    active: new Set(currentJobNames(snapshot?.currentJobs).map((name) => name.toLowerCase())),
+    completed: new Set(completedJobNames(snapshot?.completedJobs).map((name) => name.toLowerCase())),
+  };
+}
+
+function statusForJob(name, sets) {
+  const key = String(name || "").toLowerCase();
+  if (sets.active.has(key)) return "Active";
+  if (sets.completed.has(key)) return "Completed";
+  return "Other charges";
+}
+
+function jobsiteLabel(name) {
+  const text = String(name || "").trim();
+  return text || "(Unassigned)";
+}
+
+function employeeLabel(name) {
+  const text = String(name || "").trim();
+  if (!text || text.toLowerCase() === "(unassigned)") return "No employee recorded";
+  return text;
+}
+
+function entryInRange(entry, range) {
+  if (!range?.start) return true;
+  const iso = logDateInput(entry.date);
+  return Boolean(iso) && iso >= range.start && iso <= range.end;
+}
+
+function groupedCostRows(snapshot, entries, range) {
+  const catalog = itemCatalog(snapshot?.consumables);
+  const sets = jobStatusSets(snapshot);
+  const jobs = new Map();
+  const employees = new Map();
+  let grand = 0;
+  let missing = 0;
+  entries.forEach((entry) => {
+    if (!entryInRange(entry, range)) return;
+    const priced = consumableLogCost(entry, catalog);
+    if (!priced.priced) missing += 1;
+    grand += priced.cost;
+    const jobName = jobsiteLabel(entry.jobsite);
+    const job = jobs.get(jobName.toLowerCase()) || { name: jobName, total: 0, entries: 0, december: 0 };
+    job.total += priced.cost;
+    job.entries += 1;
+    jobs.set(jobName.toLowerCase(), job);
+    const person = employeeLabel(entry.employee);
+    const employee = employees.get(person.toLowerCase()) || { name: person, total: 0, entries: 0, december: 0 };
+    employee.total += priced.cost;
+    employee.entries += 1;
+    employees.set(person.toLowerCase(), employee);
+  });
+  const share = (value) => (grand ? value / grand : 0);
+  const jobRows = [...jobs.values()].map((row) => ({
+    ...row,
+    status: statusForJob(row.name, sets),
+    share: share(row.total),
+  })).sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
+  const group = (status) => {
+    const rows = jobRows.filter((row) => row.status === status);
+    return { status, rows, subtotal: rows.reduce((sum, row) => sum + row.total, 0) };
+  };
+  const groups = [group("Active"), group("Completed"), group("Other charges")];
+  return {
+    grand,
+    missing,
+    groups,
+    employees: [...employees.values()].map((row) => ({ ...row, share: share(row.total) })).sort((a, b) => b.total - a.total || a.name.localeCompare(b.name)),
+    activeSpent: groups[0].subtotal,
+    completedSpent: groups[1].subtotal,
+    otherSpent: groups[2].subtotal,
+  };
+}
+
 export function costSummaryReport(snapshot, options = {}) {
   const today = options.today || localIsoDate();
+  const periodType = options.periodType || "all";
+  const range = periodDateRange(periodType, today, options.periodOffset || 0);
+  if (range.type !== "all") {
+    const built = groupedCostRows(snapshot, spendEntries(snapshot?.consumablesLog), range);
+    return {
+      ...built,
+      december: built.grand,
+      periodType: range.type,
+      periodLabel: range.label,
+      periodStart: range.start,
+      periodEnd: range.end,
+    };
+  }
   const month = String(today).slice(0, 7);
   const catalog = itemCatalog(snapshot?.consumables);
-  const active = new Set(currentJobNames(snapshot?.currentJobs).map((name) => name.toLowerCase()));
-  const completed = new Set(completedJobNames(snapshot?.completedJobs).map((name) => name.toLowerCase()));
+  const sets = jobStatusSets(snapshot);
   const parsed = costSummaryTables(snapshot?.costSummary);
   const decemberByJob = new Map();
   const decemberByEmployee = new Map();
@@ -996,15 +1159,9 @@ export function costSummaryReport(snapshot, options = {}) {
       decemberByEmployee.set(person.toLowerCase(), (decemberByEmployee.get(person.toLowerCase()) || 0) + priced.cost);
     }
   });
-  const statusFor = (name) => {
-    const key = name.toLowerCase();
-    if (active.has(key)) return "Active";
-    if (completed.has(key)) return "Completed";
-    return "Other charges";
-  };
   const jobs = parsed.jobs.map((row) => ({
     ...row,
-    status: statusFor(row.name),
+    status: statusForJob(row.name, sets),
     entries: entriesByJob.get(row.name.toLowerCase()) || 0,
     december: decemberByJob.get(row.name.toLowerCase()) || 0,
     share: parsed.grand ? row.total / parsed.grand : 0,
@@ -1019,18 +1176,47 @@ export function costSummaryReport(snapshot, options = {}) {
     december: decemberByEmployee.get(row.name.toLowerCase()) || 0,
     share: parsed.grand ? row.total / parsed.grand : 0,
   }));
-  const activeSpent = groups[0].subtotal;
-  const completedSpent = groups[1].subtotal;
-  const otherSpent = groups[2].subtotal;
   return {
     grand: parsed.grand,
     december,
-    activeSpent,
-    completedSpent,
-    otherSpent,
+    activeSpent: groups[0].subtotal,
+    completedSpent: groups[1].subtotal,
+    otherSpent: groups[2].subtotal,
     missing: parsed.missing || unpriced,
     groups,
     employees,
+    periodType: "all",
+    periodLabel: "All time",
+    periodStart: "",
+    periodEnd: "",
+  };
+}
+
+export function compareMonthsReport(snapshot, options = {}) {
+  const today = options.today || localIsoDate();
+  const year = Number(options.year) || Number(String(today).slice(0, 4));
+  const filter = options.filter || "all";
+  const sets = jobStatusSets(snapshot);
+  const months = MONTH_NAMES.map((label, index) => ({ month: index + 1, label, total: 0, entries: 0 }));
+  const catalog = itemCatalog(snapshot?.consumables);
+  spendEntries(snapshot?.consumablesLog).forEach((entry) => {
+    const iso = logDateInput(entry.date);
+    if (!iso || Number(iso.slice(0, 4)) !== year) return;
+    const status = statusForJob(jobsiteLabel(entry.jobsite), sets);
+    if (filter === "active" && status !== "Active") return;
+    if (filter === "completed" && status !== "Completed") return;
+    const priced = consumableLogCost(entry, catalog);
+    const bucket = months[Number(iso.slice(5, 7)) - 1];
+    if (!bucket) return;
+    bucket.total += priced.cost;
+    bucket.entries += 1;
+  });
+  return {
+    year,
+    filter,
+    months,
+    grand: months.reduce((sum, row) => sum + row.total, 0),
+    entries: months.reduce((sum, row) => sum + row.entries, 0),
   };
 }
 

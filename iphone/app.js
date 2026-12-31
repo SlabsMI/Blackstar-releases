@@ -11,10 +11,10 @@ import {
   scanCameraSheet, addScanQueueItem, removeScanQueueItem, preserveScanBatch, scanBatchSheet, scanBatchError, scanBatchPayloads,
   snapshotVersion, isUnchangedPull, nextAutoSyncDelay, applyWriteSnapshot, failedBatchResults, batchFailureMessage,
   optimisticToolPull, optimisticConsumableLogPull, optimisticLogEditPull, AUTO_SYNC_MS,
-  jobsiteReport, costSummaryReport, completedJobDetail, formatMoney, consumableLogCost, reportNameMatches,
-} from "./logic.js?v=1.0.41";
+  jobsiteReport, costSummaryReport, compareMonthsReport, completedJobDetail, formatMoney, consumableLogCost, reportNameMatches,
+} from "./logic.js?v=1.0.42";
 
-const VERSION = "1.0.41";
+const VERSION = "1.0.42";
 const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "C", "0", "⌫"];
 const state = {
   screen: "signin",
@@ -61,6 +61,10 @@ const state = {
   reportCompleted: "",
   reportQuery: "",
   reportCostQuery: "",
+  reportPeriodType: "all",
+  reportPeriodOffset: 0,
+  reportCompareYear: 0,
+  reportCompareFilter: "all",
   reportSort: "spend",
   reportToolsOpen: false,
   reportLogOpen: false,
@@ -225,6 +229,10 @@ function resetSignedOutState() {
   state.reportCompleted = "";
   state.reportQuery = "";
   state.reportCostQuery = "";
+  state.reportPeriodType = "all";
+  state.reportPeriodOffset = 0;
+  state.reportCompareYear = 0;
+  state.reportCompareFilter = "all";
   state.reportSort = "spend";
   state.reportToolsOpen = false;
   state.reportLogOpen = false;
@@ -742,7 +750,7 @@ function kpiCard(label, value, note) {
 }
 
 function reportTabs() {
-  const tabs = [["active", "Active Jobsites"], ["costs", "Cost Summary"], ["completed", "Completed Jobs"], ["breakdown", "Cost Breakdown"]];
+  const tabs = [["active", "Active Jobsites"], ["costs", "Cost Summary"], ["completed", "Completed Jobs"]];
   return `<div class="seg report-tabs">${tabs.map(([id, label]) => `<button type="button" data-reporttab="${id}" class="${state.reportTab === id ? "on" : ""}">${label}</button>`).join("")}</div>`;
 }
 
@@ -750,7 +758,6 @@ function reportCards() {
   if (!canSeeReports(state.session)) return `<p class="muted" style="padding:16px">Jobsite Reports are for managers.</p>`;
   if (state.reportTab === "costs") return reportTabs() + costSummaryCards();
   if (state.reportTab === "completed") return reportTabs() + completedJobCards();
-  if (state.reportTab === "breakdown") return reportTabs() + costBreakdownCards();
   return reportTabs() + activeJobsiteCards();
 }
 
@@ -796,11 +803,44 @@ function jobDetailCards(job) {
     }).join("") || `<p class="muted past-hint">No consumables logged yet.</p>`}`;
 }
 
+function costPeriodControls() {
+  const periods = [["week", "Week"], ["month", "Month"], ["quarter", "Quarter"], ["year", "Year"], ["all", "All time"]];
+  const report = costSummaryReport(state.snapshot || {}, { today: localIsoDate(), periodType: state.reportPeriodType, periodOffset: state.reportPeriodOffset });
+  const stepper = state.reportPeriodType === "all" ? "" : `<div class="period-stepper">
+      <button type="button" data-act="period-prev" aria-label="Previous period">‹</button>
+      <strong>${esc(report.periodLabel)}</strong>
+      <button type="button" data-act="period-next" aria-label="Next period">›</button>
+    </div>`;
+  return `<div class="seg period-picker">${periods.map(([id, label]) => `<button type="button" data-periodtype="${id}" class="${state.reportPeriodType === id ? "on" : ""}">${label}</button>`).join("")}</div>${stepper}`;
+}
+
+function costViewTabs() {
+  return `<div class="seg cost-views"><button type="button" data-costview="jobsite" class="${state.reportCostView === "jobsite" ? "on" : ""}">By jobsite</button><button type="button" data-costview="employee" class="${state.reportCostView === "employee" ? "on" : ""}">By employee</button><button type="button" data-costview="compare" class="${state.reportCostView === "compare" ? "on" : ""}">Compare months</button></div>`;
+}
+
+function compareMonthsCards() {
+  const year = state.reportCompareYear || Number(localIsoDate().slice(0, 4));
+  const report = compareMonthsReport(state.snapshot || {}, { today: localIsoDate(), year, filter: state.reportCompareFilter });
+  const filters = [["all", "All"], ["active", "Active"], ["completed", "Completed"]];
+  return `${costViewTabs()}<div class="period-stepper">
+      <button type="button" data-act="compare-prev" aria-label="Previous year">‹</button>
+      <strong>${esc(String(report.year))}</strong>
+      <button type="button" data-act="compare-next" aria-label="Next year">›</button>
+    </div>
+    <div class="seg compare-filter">${filters.map(([id, label]) => `<button type="button" data-comparefilter="${id}" class="${state.reportCompareFilter === id ? "on" : ""}">${label}</button>`).join("")}</div>
+    <div class="kpi-grid">${kpiCard(`${report.year} total`, formatMoney(report.grand))}${kpiCard("Log entries", String(report.entries))}</div>
+    ${report.months.map((row) => `<article class="card compare-month"><div class="grow"><strong>${esc(row.label)}</strong><small>${row.entries} ${row.entries === 1 ? "entry" : "entries"}</small></div><b>${esc(formatMoney(row.total))}</b></article>`).join("")}
+    <p class="report-total"><span>${esc(String(report.year))} total</span><b>${esc(formatMoney(report.grand))}</b></p>
+    <p class="muted past-hint">Returns show as negative. Active and Completed keep only those jobsites.</p>`;
+}
+
 function costSummaryCards() {
-  const report = costSummaryReport(state.snapshot || {}, { today: localIsoDate() });
+  if (state.reportCostView === "compare") return compareMonthsCards();
+  const report = costSummaryReport(state.snapshot || {}, { today: localIsoDate(), periodType: state.reportPeriodType, periodOffset: state.reportPeriodOffset });
   const share = (value) => `${Math.round((value || 0) * 100)}%`;
   const query = state.reportCostQuery;
   const searching = Boolean(String(query || "").trim());
+  const allTime = report.periodType === "all";
   const employeeRows = report.employees.filter((row) => reportNameMatches(row.name, query));
   const groups = report.groups.map((group) => {
     const rows = group.rows.filter((row) => reportNameMatches(row.name, query));
@@ -811,12 +851,21 @@ function costSummaryCards() {
   const matchTotal = state.reportCostView === "employee"
     ? employeeRows.reduce((sum, row) => sum + row.total, 0)
     : groups.reduce((sum, group) => sum + group.subtotal, 0);
+  const employeeNote = (row) => allTime
+    ? `${esc(formatMoney(row.december))} in December · ${share(row.share)} of total`
+    : `${share(row.share)} of ${esc(report.periodLabel)}`;
+  const jobNote = (row) => allTime
+    ? `${esc(row.status)} · ${row.entries} ${row.entries === 1 ? "entry" : "entries"} · ${esc(formatMoney(row.december))} in December · ${share(row.share)}`
+    : `${esc(row.status)} · ${row.entries} ${row.entries === 1 ? "entry" : "entries"} · ${share(row.share)}`;
   const body = state.reportCostView === "employee"
-    ? employeeRows.map((row) => `<article class="card"><div class="grow"><strong>${esc(row.name)}</strong><small>${esc(formatMoney(row.december))} in December · ${share(row.share)} of total</small></div><b>${esc(formatMoney(row.total))}</b></article>`).join("")
-    : groups.map((group) => `<h3 class="report-label">${esc(group.status === "Other charges" ? "Other charges" : `${group.status} jobsites`)}</h3>${group.rows.map((row) => `<article class="card"><div class="grow"><strong>${esc(row.name)}</strong><small>${esc(row.status)} · ${row.entries} entries · ${esc(formatMoney(row.december))} in December · ${share(row.share)}</small></div><b>${esc(formatMoney(row.total))}</b></article>`).join("")}<p class="report-total"><span>${esc(group.status)} subtotal</span><b>${esc(formatMoney(group.subtotal))}</b></p>`).join("") + (shown ? `<p class="report-total"><span>Grand total</span><b>${esc(formatMoney(report.grand))}</b></p>` : "");
-  return `<div class="report-search"><input class="search" data-costquery value="${esc(query)}" placeholder="${state.reportCostView === "employee" ? "Find an employee" : "Find a jobsite"}">${query ? `<button class="textbtn" type="button" data-act="clear-costquery" aria-label="Clear search">×</button>` : ""}</div>
-    <div class="kpi-grid">${kpiCard("Total spent, all time", formatMoney(report.grand))}${kpiCard("Spent in December", formatMoney(report.december))}${kpiCard("Active jobsites", formatMoney(report.activeSpent))}${kpiCard("Completed jobsites", formatMoney(report.completedSpent), report.otherSpent ? `Other charges ${formatMoney(report.otherSpent)}` : "")}</div>
-    <div class="seg"><button type="button" data-costview="jobsite" class="${state.reportCostView === "jobsite" ? "on" : ""}">By jobsite</button><button type="button" data-costview="employee" class="${state.reportCostView === "employee" ? "on" : ""}">By employee</button></div>
+    ? employeeRows.map((row) => `<article class="card"><div class="grow"><strong>${esc(row.name)}</strong><small>${employeeNote(row)}</small></div><b>${esc(formatMoney(row.total))}</b></article>`).join("")
+    : groups.map((group) => `<h3 class="report-label">${esc(group.status === "Other charges" ? "Other charges" : `${group.status} jobsites`)}</h3>${group.rows.map((row) => `<article class="card"><div class="grow"><strong>${esc(row.name)}</strong><small>${jobNote(row)}</small></div><b>${esc(formatMoney(row.total))}</b></article>`).join("")}<p class="report-total"><span>${esc(group.status)} subtotal</span><b>${esc(formatMoney(group.subtotal))}</b></p>`).join("") + (shown ? `<p class="report-total"><span>Grand total</span><b>${esc(formatMoney(report.grand))}</b></p>` : "");
+  const kpis = allTime
+    ? `${kpiCard("Total spent, all time", formatMoney(report.grand))}${kpiCard("Spent in December", formatMoney(report.december))}${kpiCard("Active jobsites", formatMoney(report.activeSpent))}${kpiCard("Completed jobsites", formatMoney(report.completedSpent), report.otherSpent ? `Other charges ${formatMoney(report.otherSpent)}` : "")}`
+    : `${kpiCard(`Total spent, ${report.periodLabel}`, formatMoney(report.grand))}${kpiCard("Active jobsites", formatMoney(report.activeSpent))}${kpiCard("Completed jobsites", formatMoney(report.completedSpent))}${kpiCard("Other charges", formatMoney(report.otherSpent))}`;
+  return `${costPeriodControls()}<div class="report-search"><input class="search" data-costquery value="${esc(query)}" placeholder="${state.reportCostView === "employee" ? "Find an employee" : "Find a jobsite"}">${query ? `<button class="textbtn" type="button" data-act="clear-costquery" aria-label="Clear search">×</button>` : ""}</div>
+    <div class="kpi-grid">${kpis}</div>
+    ${costViewTabs()}
     <p class="muted past-hint">Showing ${shown} of ${total}</p>
     ${searching ? `<p class="report-total"><span>Matching subtotal</span><b>${esc(formatMoney(matchTotal))}</b></p>` : ""}
     ${shown ? body : `<p class="muted" style="padding:0 16px">No matches</p>`}
@@ -841,13 +890,6 @@ function completedJobCards() {
     return name && !["jobsite", "completed jobs", "grand total"].includes(name.toLowerCase()) && !name.toLowerCase().startsWith("jobs move");
   });
   return rows.map((row) => `<button class="report-row" type="button" data-completed="${esc(row[0])}"><span><strong>${esc(row[0])}</strong><small>${esc(row[2] || row[1] || "")}</small></span><b>${esc(row[4] || "$0.00")}</b></button>`).join("") || `<p class="muted" style="padding:16px">No completed jobs.</p>`;
-}
-
-function costBreakdownCards() {
-  const report = costSummaryReport(state.snapshot || {}, { today: localIsoDate() });
-  const rows = report.groups.flatMap((group) => group.rows);
-  return `<div class="kpi-grid">${kpiCard("Total spent", formatMoney(report.grand))}${kpiCard("Active jobsites", formatMoney(report.activeSpent))}${kpiCard("Completed jobsites", formatMoney(report.completedSpent))}${kpiCard("Other charges", formatMoney(report.otherSpent))}</div>
-    ${rows.map((row) => `<article class="card"><div class="grow"><strong>${esc(row.name)}</strong><small>${esc(row.status)}</small></div><b>${esc(formatMoney(row.total))}</b></article>`).join("")}`;
 }
 
 function renderApp() {
@@ -1344,11 +1386,17 @@ document.addEventListener("click", async (event) => {
   if (event.target.dataset.reportjob) { state.reportJob = event.target.dataset.reportjob; state.reportToolsOpen = false; state.reportLogOpen = false; render(); }
   if (act === "report-back") { state.reportJob = ""; state.reportCompleted = ""; render(); }
   if (event.target.dataset.costview) { state.reportCostView = event.target.dataset.costview; render(); }
+  if (event.target.dataset.periodtype) { state.reportPeriodType = event.target.dataset.periodtype; state.reportPeriodOffset = 0; render(); }
+  if (event.target.dataset.comparefilter) { state.reportCompareFilter = event.target.dataset.comparefilter; render(); }
   if (event.target.dataset.completed) { state.reportCompleted = event.target.dataset.completed; render(); }
   if (event.target.dataset.reportsort) { state.reportSort = event.target.dataset.reportsort; render(); }
   if (act === "report-tools") { state.reportToolsOpen = !state.reportToolsOpen; render(); }
   if (act === "report-log") { state.reportLogOpen = !state.reportLogOpen; render(); }
   if (act === "clear-costquery") { state.reportCostQuery = ""; render(); }
+  if (act === "period-prev") { state.reportPeriodOffset -= 1; render(); }
+  if (act === "period-next") { state.reportPeriodOffset += 1; render(); }
+  if (act === "compare-prev") { state.reportCompareYear = (state.reportCompareYear || Number(localIsoDate().slice(0, 4))) - 1; render(); }
+  if (act === "compare-next") { state.reportCompareYear = (state.reportCompareYear || Number(localIsoDate().slice(0, 4))) + 1; render(); }
   if (event.target.dataset.consumableview) { state.consumableView = event.target.dataset.consumableview; state.query = ""; clearSelect(); render(); }
   if (act === "scan-qr") {
     if (state.busy || !canScanConsumableQr(state.session)) return;

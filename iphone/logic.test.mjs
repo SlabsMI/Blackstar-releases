@@ -93,6 +93,8 @@ import {
   currentJobNames,
   jobsiteReport,
   costSummaryReport,
+  compareMonthsReport,
+  periodDateRange,
   reportNameMatches,
   editLogPayload,
   editLogError,
@@ -751,5 +753,73 @@ assert.equal(reportNameMatches("Muskegon Midtown", "mus"), true);
 assert.equal(reportNameMatches("Andy Kreps", "MUS"), false);
 assert.equal(reportNameMatches("Mark Van Schagen", "van"), true);
 assert.equal(reportNameMatches("Quincy St", ""), true);
+
+assert.deepEqual(periodDateRange("week", "2026-12-31", 0), { type: "week", start: "2026-12-28", end: "2027-01-03", label: "Dec 28, 2026 – Jan 3, 2027" });
+assert.equal(periodDateRange("week", "2026-12-28", 0).start, "2026-12-28");
+assert.equal(periodDateRange("week", "2027-01-03", 0).end, "2027-01-03");
+assert.equal(periodDateRange("week", "2026-12-31", -1).start, "2026-12-21");
+assert.deepEqual(periodDateRange("month", "2026-12-31", 0), { type: "month", start: "2026-12-01", end: "2026-12-31", label: "December 2026" });
+assert.equal(periodDateRange("month", "2026-01-15", -1).label, "December 2025");
+assert.deepEqual(periodDateRange("quarter", "2026-12-31", 0), { type: "quarter", start: "2026-10-01", end: "2026-12-31", label: "Q4 2026" });
+assert.equal(periodDateRange("quarter", "2026-01-02", -1).label, "Q4 2025");
+assert.deepEqual(periodDateRange("year", "2026-12-31", 0), { type: "year", start: "2026-01-01", end: "2026-12-31", label: "2026" });
+assert.equal(periodDateRange("all", "2026-12-31", 0).label, "All time");
+
+const periodSnap = parseSnapshot({
+  ok: true,
+  staff: [],
+  currentJobs: [
+    ["Current Jobs"],
+    ["Item", "Muskegon Midtown", "Quincy St", "Total"],
+  ],
+  completedJobs: [["Jobsite", "Total Cost"], ["Grand Vin", "$0.00"]],
+  consumables: [
+    ["Item", "Unit", "", "", "", "", "On Hand", "", "", "Price per Unit"],
+    ["FASTENERS", "", "", "", "", "", "", "", "", ""],
+    ["Tapcons", "", "", "", "", "", "", "", "", ""],
+    ['1/4 x 1 3/4" Tapcons', "box", "", "", "", "", "2", "", "", "$55.00"],
+  ],
+  consumablesLog: [
+    ["Date", "Item", "Jobsite", "Employee", "Direction", "Qty", "Unit", "Notes", "Line Cost"],
+    ["", "", "", "", "", "", "", "", ""],
+    ["11/15/2026", '1/4 x 1 3/4" Tapcons', "Muskegon Midtown", "Andy Kreps", "Out", "1", "box", "", "$13.20"],
+    ["12/29/2026", '1/4 x 1 3/4" Tapcons', "Muskegon Midtown", "Andy Kreps", "Out", "1", "box", "", "$55.00"],
+    ["12/02/2026", '1/4 x 1 3/4" Tapcons', "Quincy St", "", "Returned", "1", "box", "", ""],
+    ["12/30/2026", "Cedar Shims", "Grand Vin", "Mark Van Schagen", "Out", "2", "bundles", "", ""],
+    ["12/30/2026", "Cedar Shims", "Grand Vin", "Mark Van Schagen", "Received", "2", "bundles", "", "$9.00"],
+  ],
+  costSummary: [
+    ["Grand Total Net Cost", "$13.20", "", "Logged Entries Missing Price", "1"],
+    ["Jobsite", "Net Cost", "", "Employee", "Net Cost"],
+    ["Muskegon Midtown", "$68.20", "", "Andy Kreps", "$68.20"],
+  ],
+});
+const allTime = costSummaryReport(periodSnap, { today: "2026-12-31" });
+assert.equal(allTime.grand, 13.2);
+assert.equal(allTime.periodLabel, "All time");
+const december = costSummaryReport(periodSnap, { today: "2026-12-31", periodType: "month", periodOffset: 0 });
+assert.equal(december.periodLabel, "December 2026");
+assert.equal(december.grand, 0);
+assert.equal(december.groups.find((group) => group.status === "Active").rows.find((row) => row.name === "Quincy St").total, -55);
+assert.equal(december.employees.find((row) => row.name === "No employee recorded").share, 0);
+const november = costSummaryReport(periodSnap, { today: "2026-12-31", periodType: "month", periodOffset: -1 });
+assert.equal(november.grand, 13.2);
+assert.equal(november.groups.find((group) => group.status === "Active").subtotal, 13.2);
+assert.equal(Math.round(november.employees[0].share * 100), 100);
+const week = costSummaryReport(periodSnap, { today: "2026-12-31", periodType: "week", periodOffset: 0 });
+assert.equal(week.periodStart, "2026-12-28");
+assert.equal(week.grand, 55);
+const quarter = costSummaryReport(periodSnap, { today: "2026-12-31", periodType: "quarter" });
+assert.equal(quarter.grand, 13.2);
+const year = costSummaryReport(periodSnap, { today: "2026-12-31", periodType: "year" });
+assert.equal(year.grand, 13.2);
+const compared = compareMonthsReport(periodSnap, { today: "2026-12-31", year: 2026 });
+assert.equal(compared.months.length, 12);
+assert.equal(compared.months[10].label, "November");
+assert.equal(compared.months[10].total, 13.2);
+assert.equal(compared.months[11].total, 0);
+assert.equal(compared.grand, 13.2);
+assert.equal(compareMonthsReport(periodSnap, { today: "2026-12-31", year: 2026, filter: "completed" }).grand, 0);
+assert.equal(compareMonthsReport(periodSnap, { today: "2026-12-31", year: 2026, filter: "active" }).months[11].total, 0);
 
 console.log("web logic tests passed");
