@@ -12,9 +12,11 @@ import {
   snapshotVersion, isUnchangedPull, nextAutoSyncDelay, applyWriteSnapshot, failedBatchResults, batchFailureMessage,
   optimisticToolPull, optimisticConsumableLogPull, optimisticLogEditPull, AUTO_SYNC_MS,
   jobsiteReport, costSummaryReport, compareMonthsReport, completedJobDetail, formatMoney, consumableLogCost, reportNameMatches,
-} from "./logic.js?v=1.0.42";
+  consumableNamesMatch, managerSessionExpired, managerWriteBody,
+} from "./logic.js?v=1.0.43";
+import { managerActive, renderManager, managerSheet, handleManagerEvent, handleToolScan, demoSnapshot } from "./manager.js?v=1.0.43";
 
-const VERSION = "1.0.42";
+const VERSION = "1.0.43";
 const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "C", "0", "⌫"];
 const state = {
   screen: "signin",
@@ -68,6 +70,33 @@ const state = {
   reportSort: "spend",
   reportToolsOpen: false,
   reportLogOpen: false,
+  signInRole: "",
+  managerPage: "overview",
+  managerMenu: false,
+  managerQuery: "",
+  overviewBubble: "",
+  managerTool: "",
+  managerRequest: "",
+  managerRequests: [],
+  managerSelected: [],
+  managerSelect: false,
+  toolBasket: [],
+  toolStatus: "all",
+  toolDraft: null,
+  logDirection: "all",
+  requestFilter: "",
+  warehouseNote: "",
+  fleet: null,
+  fleetError: "",
+  fleetVehicle: "",
+  managerCerts: null,
+  managerCertView: "people",
+  showInactive: false,
+  trainingLevel: "beginner",
+  trainingOpen: "",
+  demoMode: false,
+  autoSync: true,
+  syncInterval: 20,
 };
 
 function applyTheme(theme) {
@@ -166,6 +195,14 @@ function applyPull(data) {
   state.pull = data;
   localStorage.setItem("blackstar.pull", JSON.stringify(data));
   rememberVersion(data);
+  if (managerSessionExpired(state.session)) {
+    saveSession(null);
+    resetSignedOutState();
+    state.screen = "signin";
+    state.signInRole = "";
+    state.error = "Manager session expired. Sign in again.";
+    return;
+  }
   if (state.session) {
     const person = findRosterPerson(snap.roster, state.session.number);
     if (!person || !person.active) {
@@ -177,7 +214,7 @@ function applyPull(data) {
       return;
     }
     const token = state.session.token || null;
-    if (!token) {
+    if (!token && state.session.mode !== "manager") {
       state.pending = person;
       state.creatingPin = pinStepFor(person) === "create";
       state.pin = "";
@@ -273,6 +310,12 @@ async function refresh(options = {}) {
   }
   let painted = !auto;
   try {
+    if (state.demoMode) {
+      if (!state.snapshot) applyPull(demoSnapshot());
+      state.refreshing = false;
+      render();
+      return;
+    }
     const data = auto && state.sinceVersion
       ? await apiPull({ sinceVersion: state.sinceVersion })
       : await apiPull({ force: true });
@@ -383,11 +426,21 @@ function keypad(target) {
 
 function renderSignIn() {
   const shown = typedDigits(state.digits);
+  if (!state.signInRole) {
+    return `<section class="screen">
+      <div class="toprow"><span></span><button class="iconbtn" data-act="settings" aria-label="Settings">⚙</button></div>
+      <img class="logo" src="logo.png" alt="Blackstar Building Group">
+      <h1>Blackstar's App</h1>
+      <p class="muted">Choose how you are signing in.</p>
+      <button class="primary" data-act="role-employee">Employee / Foreman</button>
+      <button class="primary" data-act="role-manager">Manager</button>
+    </section>`;
+  }
   return `<section class="screen">
-    <div class="toprow"><span></span><button class="iconbtn" data-act="settings" aria-label="Settings">⚙</button></div>
+    <div class="toprow"><button class="textbtn" data-act="role-back">Back</button><button class="iconbtn" data-act="settings" aria-label="Settings">⚙</button></div>
     <img class="logo" src="logo.png" alt="Blackstar Building Group">
-    <h1>Warehouse Tracker for Employees</h1>
-    <p class="muted">${state.snapshot ? "Enter your employee number." : "Syncing the roster…"}</p>
+    <h1>Blackstar's App</h1>
+    <p class="muted">${state.signInRole === "manager" ? "Manager sign-in. " : ""}${state.snapshot ? "Enter your employee number." : "Syncing the roster…"}</p>
     <div class="digits">${shown || "–––"}</div>
     ${state.error ? `<p class="danger">${esc(state.error)}</p>` : ""}
     ${state.banner ? `<p class="danger">${esc(state.banner)}</p>` : ""}
@@ -485,7 +538,7 @@ function consumableCards() {
   const scanBtn = scan ? `<button class="primary scan-btn" data-act="scan-qr" ${state.busy ? "disabled" : ""}>Scan QR</button>` : "";
   if (logView) return toggle + scanBtn + consumableLogCards();
   const q = state.query.toLowerCase();
-  const items = (state.snapshot?.consumables || []).filter((item) => !q || `${item.name} ${item.category}`.toLowerCase().includes(q));
+  const items = (state.snapshot?.consumables || []).filter((item) => !q || `${item.name} ${item.category}`.toLowerCase().includes(q) || consumableNamesMatch(item.name, state.query) || (q.includes("glue") && /titebond [il] wood glue/i.test(item.name)));
   const write = writeActionsEnabled(state.session);
   const selecting = state.selectMode === "consumables";
   let html = `${toggle}${scanBtn}<input class="search" data-query="consumables" placeholder="Search item or category" value="${esc(state.query)}">`;
@@ -1116,6 +1169,7 @@ function settingsHtml() {
       <button type="button" data-theme-choice="dark" class="${state.theme === "dark" ? "on" : ""}">Dark</button>
     </div>
     <button class="textbtn" data-act="reload">Check for updates</button>
+    ${state.session?.mode === "manager" && state.session.view === "employee" ? `<button class="textbtn" data-act="manager-view">Switch to Manager</button>` : ""}
     ${state.session ? `<button class="textbtn" data-act="signout">Sign out</button>` : ""}
     <button class="textbtn" data-act="close-settings">Close</button>
   </dialog>`;
@@ -1138,12 +1192,182 @@ function captureOpenForm() {
   });
 }
 
+function managerCtx() {
+  return {
+    state,
+    esc,
+    render,
+    reportCards,
+    refresh: () => refresh(),
+    signOut: () => { saveSession(null); resetSignedOutState(); state.screen = "signin"; state.signInRole = ""; render(); },
+    switchEmployeeView: () => { state.session.view = "employee"; saveSession(state.session); state.managerMenu = false; state.tab = "tools"; render(); },
+    loadManagerRequests,
+    loadFleet,
+    loadManagerCerts,
+    toggleCert,
+    updateManagerRequest,
+    openStockLog,
+    openLogEdit,
+    returnManagerTool,
+    batchManagerTools,
+    addFleetEntry,
+    resetDemo,
+  };
+}
+
+async function managerPost(action, payload) {
+  if (state.demoMode) return { ok: true, demo: true };
+  const data = await postBody(managerWriteBody(action, payload, state.session?.managerToken));
+  if (data && data.ok === false) {
+    if (/unauthorized|expired/i.test(String(data.error || ""))) {
+      saveSession(null);
+      resetSignedOutState();
+      state.screen = "signin";
+      state.error = "Manager session expired. Sign in again.";
+      render();
+    }
+    throw new Error(data.error || "The warehouse rejected that.");
+  }
+  return data;
+}
+
+async function managerGet(action) {
+  if (state.demoMode) return { ok: true };
+  const url = new URL(WEB_APP_URL);
+  url.searchParams.set("action", action);
+  if (state.session?.managerToken) url.searchParams.set("managerToken", state.session.managerToken);
+  const response = await fetchWithTimeout(url.toString(), { method: "GET", redirect: "follow" });
+  const data = await readJson(response);
+  if (data && data.ok === false) throw new Error(data.error || "The warehouse rejected that.");
+  return data;
+}
+
+async function loadManagerRequests() {
+  if (state.demoMode) { state.managerRequests = []; return; }
+  try {
+    const data = await managerGet("listRequests");
+    state.managerRequests = data.requests || data.items || [];
+  } catch (error) {
+    state.banner = error.message || "Couldn't load requests.";
+  }
+}
+
+async function loadFleet() {
+  if (state.demoMode) { state.fleet = { vehicles: [] }; return; }
+  try {
+    const data = await managerGet("listFleet");
+    state.fleet = data.fleet || data;
+    state.fleetError = "";
+  } catch (error) {
+    state.fleetError = error.message || "Couldn't load fleet.";
+  }
+}
+
+async function loadManagerCerts() {
+  if (state.demoMode) { state.managerCerts = { employees: [], certs: [] }; return; }
+  try {
+    const data = await managerGet("listCerts");
+    state.managerCerts = data.certs && data.employees ? data : { employees: data.employees || data.people || [], certs: data.certs || [] };
+  } catch (error) {
+    state.banner = error.message || "Couldn't load certifications.";
+  }
+}
+
+async function toggleCert(number, cert) {
+  const person = (state.managerCerts?.employees || []).find((row) => String(row.number) === String(number));
+  const earned = !(person?.certs?.[cert]);
+  try {
+    await managerPost("setCert", { employeeNumber: number, cert, earned });
+    if (person) person.certs = { ...(person.certs || {}), [cert]: earned };
+  } catch (error) {
+    state.banner = error.message;
+  }
+  render();
+}
+
+async function updateManagerRequest(status) {
+  const note = document.querySelector("[data-warehousenote]")?.value || state.warehouseNote || "";
+  if (status === "Denied" && !String(note).trim()) {
+    state.banner = "A warehouse note is required to deny a request.";
+    render();
+    return;
+  }
+  try {
+    await managerPost("updateRequest", { requestId: state.managerRequest, status, warehouseNote: note, updatedBy: "Warehouse" });
+    await loadManagerRequests();
+    state.managerRequest = "";
+  } catch (error) {
+    state.banner = error.message;
+  }
+  render();
+}
+
+function openStockLog(name) {
+  const item = (state.snapshot?.consumables || []).find((row) => consumableNamesMatch(row.name, name) || row.name === name);
+  state.sheet = { kind: "use", item: item || { name, unit: "" }, qty: "1", jobsite: "", note: "", mode: "out" };
+  render();
+}
+
+function openLogEdit(sheetRow) {
+  const entry = (state.snapshot?.consumablesLog || []).find((row) => row.sheetRow === sheetRow);
+  if (!entry) return;
+  state.sheet = { kind: "edit-log", entry, item: entry.item, direction: entry.direction, qty: entry.qty, date: entry.date, jobsite: entry.jobsite, employee: entry.employee, notes: entry.notes };
+  render();
+}
+
+async function returnManagerTool(id) {
+  const tool = (state.snapshot?.tools || []).find((row) => row.id === id);
+  if (!tool) return;
+  try {
+    await managerPost("saveTool", { originalCode: tool.originalCode, sheetRow: tool.sheetRow, toolName: tool.toolName, toolCode: tool.toolCode, jobsite: "Warehouse", employee: "", notes: tool.notes, dateOfPurchase: tool.dateOfPurchase, serialNumber: tool.serialNumber });
+    await refresh();
+  } catch (error) {
+    state.banner = error.message;
+    render();
+  }
+}
+
+async function batchManagerTools(mode) {
+  const tools = (state.snapshot?.tools || []).filter((tool) => (state.managerSelected || []).includes(tool.id));
+  if (!tools.length) return;
+  const jobsite = mode === "return" ? "Warehouse" : (prompt("Jobsite") || "");
+  if (mode !== "return" && !jobsite) return;
+  try {
+    const data = await managerPost("saveToolsBatch", { tools: tools.map((tool) => ({ originalCode: tool.originalCode, sheetRow: tool.sheetRow, toolName: tool.toolName, toolCode: tool.toolCode, jobsite, employee: mode === "return" ? "" : tool.employee, notes: tool.notes })) });
+    const failed = data.failedIndexes || [];
+    state.managerSelected = tools.filter((_, index) => failed.includes(index)).map((tool) => tool.id);
+    await refresh();
+  } catch (error) {
+    state.banner = error.message;
+    render();
+  }
+}
+
+async function addFleetEntry() {
+  const vehicle = state.fleetVehicle;
+  if (!vehicle) return;
+  try {
+    await managerPost("addFleetEntry", { vehicle, serviceType: "Service", date: localIsoDate(), notes: "" });
+    await loadFleet();
+  } catch (error) {
+    state.banner = error.message;
+  }
+  render();
+}
+
+function resetDemo() {
+  state.demoMode = true;
+  applyPull(demoSnapshot());
+  render();
+}
+
 function render() {
   captureOpenForm();
   const root = document.querySelector("#app");
-  const main = state.screen === "pin" ? renderPin() : state.screen === "app" && state.session ? renderApp() : renderSignIn();
-  root.innerHTML = main + sheetHtml() + settingsHtml() + (state.toast ? `<p class="toast">${esc(state.toast)}</p>` : "");
-  if (state.sheet?.kind === "scan") attachScanner();
+  const manager = state.screen === "app" && managerActive(state.session);
+  const main = state.screen === "pin" ? renderPin() : manager ? renderManager(managerCtx()) : state.screen === "app" && state.session ? renderApp() : renderSignIn();
+  root.innerHTML = main + (manager ? managerSheet(managerCtx()) : "") + sheetHtml() + settingsHtml() + (state.toast ? `<p class="toast">${esc(state.toast)}</p>` : "");
+  if (state.sheet?.kind === "scan" || (state.sheet?.kind === "tool-scan" && state.sheet.step === "scan")) attachScanner();
   else stopScanner();
   if (state.sheet?.kind === "scan-batch" && state.sheet.focusQty) {
     state.sheet.focusQty = false;
@@ -1222,6 +1446,25 @@ async function finishPin() {
       state.confirm = "";
       return;
     }
+    if (state.signInRole === "manager") {
+      const login = await postBody({ action: "managerLogin", employeeId: state.pending.number, pin: state.pin });
+      if (!login || login.ok === false) throw new Error(login?.error || "Manager sign-in failed.");
+      const managerToken = login.managerToken || login.token || "";
+      if (!managerToken) throw new Error("Manager sign-in did not return a manager token.");
+      let employeeToken = data.session || "";
+      saveSession({
+        number: state.pending.number,
+        name: data.employeeName || data.name || state.pending.name,
+        role: "manager",
+        isForeman: true,
+        isManager: true,
+        mode: "manager",
+        view: "manager",
+        token: employeeToken,
+        managerToken,
+        expiresAt: login.expiresAt || "",
+      });
+    } else {
     const role = sessionRole(data, state.pending.role);
     saveSession({
       number: normalizeNumber(data.employeeNumber || data.number || state.pending.number) || state.pending.number,
@@ -1231,6 +1474,7 @@ async function finishPin() {
       isManager: role === "manager",
       token: data.session,
     });
+    }
     state.screen = "app";
     state.pending = null;
     state.digits = "";
@@ -1331,7 +1575,21 @@ async function useItem(form) {
   }
 }
 
+document.addEventListener("change", (event) => {
+  if (event.target.dataset.demo != null) { state.demoMode = event.target.checked; if (state.demoMode) applyPull(demoSnapshot()); render(); }
+  if (event.target.dataset.autosync != null) state.autoSync = event.target.checked;
+  if (event.target.dataset.showinactive != null) { state.showInactive = event.target.checked; render(); }
+  if (event.target.dataset.syncinterval != null) state.syncInterval = Number(event.target.value) || 20;
+});
+
 document.addEventListener("click", async (event) => {
+  if (managerActive(state.session) && state.managerSelect && event.target.closest("[data-hold='manager-tool']") && !event.target.closest("button")) {
+    const id = event.target.closest("[data-hold='manager-tool']").dataset.id;
+    state.managerSelected = state.managerSelected.includes(id) ? state.managerSelected.filter((item) => item !== id) : [...state.managerSelected, id];
+    render();
+    return;
+  }
+  if (managerActive(state.session) && await handleManagerEvent(managerCtx(), event)) return;
   if (suppressClick) {
     suppressClick = false;
     event.preventDefault();
@@ -1367,7 +1625,11 @@ document.addEventListener("click", async (event) => {
   }
   if (act === "settings") { state.settings = true; render(); }
   if (act === "close-settings") { state.settings = false; render(); }
+  if (act === "role-employee") { state.signInRole = "employee"; state.error = ""; render(); }
+  if (act === "role-manager") { state.signInRole = "manager"; state.error = ""; render(); }
+  if (act === "role-back") { state.signInRole = ""; state.digits = ""; state.error = ""; render(); }
   if (act === "signin") signIn();
+  if (act === "manager-view") { state.session.view = "manager"; saveSession(state.session); state.tab = "tools"; render(); }
   if (act === "pin-back") { state.screen = "signin"; state.pending = null; render(); }
   if (act === "pin-next") finishPin();
   if (act === "refresh") { resetAutoSync(); refresh(); }
@@ -1633,6 +1895,15 @@ document.addEventListener("click", async (event) => {
 });
 
 document.addEventListener("input", (event) => {
+  if (event.target.dataset.managerquery != null) {
+    state.managerQuery = event.target.value;
+    const start = event.target.selectionStart;
+    render();
+    const again = document.querySelector("[data-managerquery]");
+    if (again) { again.focus(); again.setSelectionRange(start, start); }
+    return;
+  }
+  if (event.target.dataset.warehousenote != null) { state.warehouseNote = event.target.value; return; }
   if (event.target.dataset.costquery != null) {
     state.reportCostQuery = event.target.value;
     const start = event.target.selectionStart;
@@ -1660,6 +1931,62 @@ document.addEventListener("input", (event) => {
   if (event.target.dataset.pickq != null) { state.sheet.query = event.target.value; render(); }
 });
 
+async function saveManagerTool(form) {
+  const tool = (state.snapshot?.tools || []).find((row) => row.id === state.managerTool);
+  const payload = {
+    originalCode: tool?.originalCode || form.toolCode.value,
+    sheetRow: tool?.sheetRow,
+    toolName: form.toolName.value,
+    toolCode: form.toolCode.value,
+    jobsite: form.jobsite.value,
+    employee: form.employee.value,
+    notes: form.notes.value,
+    dateOfPurchase: form.dateOfPurchase.value,
+    serialNumber: form.serialNumber.value,
+    section: form.section.value,
+    group: form.group.value,
+  };
+  try {
+    await managerPost(tool ? "saveTool" : "addTool", payload);
+    state.managerTool = "";
+    await refresh();
+  } catch (error) {
+    state.banner = error.message;
+    render();
+  }
+}
+
+async function assignToolBasket(form) {
+  const jobsite = String(form.jobsite?.value || "").trim();
+  const employee = String(form.employee?.value || "").trim();
+  const basket = state.toolBasket || [];
+  if (basket.some((tool) => isWarehouse(tool)) && !jobsite) {
+    state.banner = "Checkout needs a jobsite.";
+    render();
+    return;
+  }
+  try {
+    const data = await managerPost("saveToolsBatch", { tools: basket.map((tool) => ({ originalCode: tool.originalCode, sheetRow: tool.sheetRow, toolName: tool.toolName, toolCode: tool.toolCode, jobsite: jobsite || tool.jobsite, employee, notes: tool.notes })) });
+    const failed = new Set(data.failedIndexes || []);
+    state.toolBasket = basket.filter((_, index) => failed.has(index));
+    if (!state.toolBasket.length) state.sheet = null;
+    await refresh();
+  } catch (error) {
+    state.banner = error.message;
+    render();
+  }
+}
+
+async function saveFleetVehicle(form) {
+  try {
+    await managerPost("updateFleetVehicle", { vehicle: state.fleetVehicle, info: { yearMakeModel: form.yearMakeModel.value, vin: form.vin.value, plate: form.plate.value, reading: form.reading.value } });
+    await loadFleet();
+  } catch (error) {
+    state.banner = error.message;
+  }
+  render();
+}
+
 document.addEventListener("submit", (event) => {
   const form = event.target;
   if (form.dataset.form === "checkout" || form.dataset.form === "use" || form.dataset.form === "batch-tools" || form.dataset.form === "batch-log" || form.dataset.form === "edit-log" || form.dataset.form === "scan-batch") {
@@ -1670,6 +1997,9 @@ document.addEventListener("submit", (event) => {
     else if (form.dataset.form === "batch-tools") saveBatchTools();
     else if (form.dataset.form === "edit-log") saveLogEdit();
     else if (form.dataset.form === "scan-batch") submitScanBatch();
+    else if (form.dataset.form === "manager-tool") saveManagerTool(form);
+    else if (form.dataset.form === "tool-assign") assignToolBasket(form);
+    else if (form.dataset.form === "fleet-vehicle") saveFleetVehicle(form);
     else logBatchItems();
   }
 });
@@ -1698,7 +2028,10 @@ function beginHold(event) {
     holdTimer = null;
     if (!holdStart) return;
     suppressClick = true;
-    if (card.dataset.hold === "tool") {
+    if (card.dataset.hold === "manager-tool") {
+      state.managerSelect = true;
+      if (!state.managerSelected.includes(card.dataset.id)) state.managerSelected = [...state.managerSelected, card.dataset.id];
+    } else if (card.dataset.hold === "tool") {
       state.selectMode = "tools";
       if (!state.selectedTools.includes(card.dataset.id)) state.selectedTools = [...state.selectedTools, card.dataset.id];
     } else {
@@ -2093,17 +2426,18 @@ async function scanFrame() {
   if (video && video.readyState >= 2) {
     try {
       const raw = await detectQr(video);
-      if (raw) handleConsumableScan(raw);
+      if (raw && state.sheet?.kind === "tool-scan") handleToolScan(managerCtx(), raw);
+      else if (raw) handleConsumableScan(raw);
     } catch {
       /* keep scanning */
     }
   }
-  if (state.sheet?.kind === "scan" && scannerStream) scannerLoop = requestAnimationFrame(scanFrame);
+  if ((state.sheet?.kind === "scan" || state.sheet?.kind === "tool-scan") && scannerStream) scannerLoop = requestAnimationFrame(scanFrame);
 }
 
 async function attachScanner() {
   const video = document.querySelector("#scan-video");
-  if (!video || state.sheet?.kind !== "scan") return;
+  if (!video || (state.sheet?.kind !== "scan" && !(state.sheet?.kind === "tool-scan" && state.sheet.step === "scan"))) return;
   video.setAttribute("playsinline", "true");
   video.setAttribute("webkit-playsinline", "true");
   video.muted = true;
@@ -2129,7 +2463,7 @@ async function attachScanner() {
       audio: false,
       video: { facingMode: { ideal: "environment" } },
     });
-    if (seq !== scannerSeq || state.sheet?.kind !== "scan") {
+    if (seq !== scannerSeq || (state.sheet?.kind !== "scan" && state.sheet?.kind !== "tool-scan")) {
       stream.getTracks().forEach((track) => track.stop());
       return;
     }
@@ -2142,7 +2476,7 @@ async function attachScanner() {
     await live.play();
     scannerLoop = requestAnimationFrame(scanFrame);
   } catch (error) {
-    if (seq !== scannerSeq || state.sheet?.kind !== "scan") return;
+    if (seq !== scannerSeq || (state.sheet?.kind !== "scan" && state.sheet?.kind !== "tool-scan")) return;
     state.sheet.cameraError = cameraErrorMessage(error);
     const err = document.querySelector("#scan-camera-error");
     if (err) {
@@ -2199,7 +2533,7 @@ const cached = loadCache();
 if (cached) {
   try { applyPull(cached); } catch { /* ignore a stale cache */ }
 }
-if (state.session && !state.session.token) {
+if (state.session && !state.session.token && !state.session.managerToken) {
   const person = findRosterPerson(state.snapshot?.roster, state.session.number);
   saveSession(null);
   if (person?.active) {
@@ -2212,6 +2546,7 @@ if (state.session && !state.session.token) {
 } else if (state.session) state.screen = "app";
 render();
 refresh();
+if (managerActive(state.session)) loadManagerRequests().then(() => render());
 scheduleAutoSync();
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) return;

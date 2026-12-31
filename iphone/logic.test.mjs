@@ -96,6 +96,13 @@ import {
   compareMonthsReport,
   periodDateRange,
   reportNameMatches,
+  TOOL_QR_GROUPS,
+  findToolQrGroup,
+  resolveToolScan,
+  addToolToBasket,
+  canonicalConsumableName,
+  consumableNamesMatch,
+  managerWriteBody,
   editLogPayload,
   editLogError,
   logDateInput,
@@ -425,7 +432,7 @@ assert.equal(matchConsumableQr(inventory, "BLACKSTAR:CONSUMABLE:Unknown Item").e
 assert.equal(matchConsumableQr(inventory, "Missing Screws").error, "Item not found in Consumables Inventory");
 assert.equal(matchConsumableQr(inventory, "").error, CONSUMABLE_QR_NOT_FOUND);
 assert.equal(matchConsumableQr(inventory, "BLACKSTAR:TOOL:Tapcons").ok, false);
-assert.equal(CONSUMABLE_QR_GROUPS.length, 22);
+assert.equal(CONSUMABLE_QR_GROUPS.length, 24);
 assert.equal(CONSUMABLE_QR_SINGLES.length, 33);
 assert.equal(CONSUMABLE_QR_GROUPS.some((group) => group.name === "Galvanized Framing Nails"), false);
 assert.equal(CONSUMABLE_QR_GROUPS.some((group) => group.name === "Self-Drilling Screws"), false);
@@ -494,7 +501,7 @@ const stickerPayloads = [
   ...CONSUMABLE_QR_GROUPS.map((group) => `BLACKSTAR:CONSUMABLE-GROUP:${group.name}`),
   ...CONSUMABLE_QR_SINGLES.map((item) => item.payload),
 ];
-assert.equal(stickerPayloads.length, 55);
+assert.equal(stickerPayloads.length, 57);
 assert.equal(parseConsumableGroupQr("BLACKSTAR:CONSUMABLE-GROUP:Phillips/Torx Bits"), "Phillips/Torx Bits");
 assert.deepEqual(findConsumableQrGroup("Phillips/Torx Bits").members, ["Phillips #2 Screwdriver Bit", "Phillips #3 Screwdriver Bit", "T-10 Screwdriver Bit", "T-15 Screwdriver Bit", "T-20 Screwdriver Bit", "T-25 Screwdriver Bit"]);
 assert.deepEqual(
@@ -823,5 +830,20 @@ assert.equal(compared.months[11].total, 0);
 assert.equal(compared.grand, 13.2);
 assert.equal(compareMonthsReport(periodSnap, { today: "2026-12-31", year: 2026, filter: "completed" }).grand, 0);
 assert.equal(compareMonthsReport(periodSnap, { today: "2026-12-31", year: 2026, filter: "active" }).months[11].total, 0);
+
+assert.equal(TOOL_QR_GROUPS.length, 30);
+assert.equal(findToolQrGroup("BLACKSTAR:TOOL-GROUP:Drills/Impacts").name, "Impacts/Shears");
+assert.deepEqual(findToolQrGroup("Miter Saws").categories, ["MITER SAWS"]);
+assert.deepEqual(findToolQrGroup("Miter Saw Stands").categories, ["MITER SAW STANDS"]);
+assert.deepEqual(findToolQrGroup("Step Ups").categories, ["STEP UPS / 2 STEP LADDERS"]);
+assert.equal(findConsumableQrGroup("Wood Glue").members.includes("Titebond l Wood Glue"), true);
+assert.equal(findConsumableQrGroup("Sandpaper").members.length, 5);
+assert.equal(canonicalConsumableName("Titebond l Wood Glue"), "Titebond I Wood Glue");
+assert.equal(consumableNamesMatch("Titebond l Wood Glue", "Titebond I Wood Glue"), true);
+assert.equal(resolveToolScan([{ toolCode: "DS1", toolName: "Saw", category: "MITER SAWS", jobsite: "Warehouse" }], "BLACKSTAR:CONSUMABLE:Tapcons").ok, false);
+assert.equal(addToolToBasket([], { id: "1", jobsite: "Broken" }).ok, false);
+assert.equal(addToolToBasket([{ id: "1" }], { id: "1", jobsite: "Warehouse" }).error, "That tool is already in the basket.");
+assert.equal(managerWriteBody("saveTool", { toolCode: "DS1" }, "mgr").managerToken, "mgr");
+assert.equal(Object.prototype.hasOwnProperty.call(managerWriteBody("employeeSaveTool", {}, ""), "managerToken"), false);
 
 console.log("web logic tests passed");
