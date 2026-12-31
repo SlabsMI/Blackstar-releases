@@ -173,28 +173,29 @@ assert.deepEqual(board.map((row) => row.person.name), ["Andy Kreps", "Seth Bagli
 assert.equal(board[0].earned, 5);
 assert.equal(board.at(-1).earned, 0);
 assert.equal(crewProgressVisible({ number: "001" }), true);
-assert.equal(crewProgressVisible({ number: "003" }), false);
-assert.equal(crewProgressVisible({ number: "3" }), false);
+assert.equal(crewProgressVisible({ number: "005" }), false);
+assert.equal(crewProgressVisible({ number: "5" }), false);
+assert.equal(crewProgressVisible({ number: "008" }), false);
 assert.equal(crewProgressVisible({ number: "004" }), false);
-assert.equal(crewProgressVisible({ number: "006" }), false);
-assert.equal(crewProgressVisible({ number: "010" }), false);
-assert.equal(crewProgressVisible({ number: "10" }), false);
+assert.equal(crewProgressVisible({ number: "013" }), false);
+assert.equal(crewProgressVisible({ number: "13" }), false);
+assert.equal(crewProgressVisible({ number: "003" }), true);
 const hiddenBoard = parseLeaderboard({
   ok: true,
   people: [
-    { number: "003", name: "Cameron Mouland", certs: [{ name: "Doors", earned: true }] },
+    { number: "005", name: "Cameron Mouland", certs: [{ name: "Doors", earned: true }] },
     { number: "001", name: "Andy Kreps", certs: [{ name: "Doors", earned: true }] },
-    { number: "004", name: "Cody Dalenberg", certs: [] },
-    { number: "006", name: "Dan Ruid", certs: [] },
-    { number: "010", name: "Ken Ruid", certs: [] },
+    { number: "008", name: "Cody Dalenberg", certs: [] },
+    { number: "004", name: "Dan Ruid", certs: [] },
+    { number: "013", name: "Ken Ruid", certs: [] },
     { number: "012", name: "Seth Baglia", certs: [{ name: "Trim", earned: true }] },
   ],
 });
 assert.deepEqual(hiddenBoard.people.map((person) => person.number), ["001", "012"]);
 assert.deepEqual(rankCertLeaderboard([
-  { number: "003", name: "Cameron Mouland", certs: [{ name: "Doors", earned: true }] },
+  { number: "005", name: "Cameron Mouland", certs: [{ name: "Doors", earned: true }] },
   { number: "012", name: "Seth Baglia", certs: [{ name: "Trim", earned: true }] },
-  { number: "010", name: "Ken Ruid", certs: [] },
+  { number: "013", name: "Ken Ruid", certs: [] },
 ]).map((row) => row.person.number), ["012"]);
 assert.equal(writeActionsEnabled({ role: "manager", isManager: true, token: "manager-session" }), true);
 assert.equal(envelope("employeeCerts", { employeeNumber: "001" }, "pin-session").token, "");

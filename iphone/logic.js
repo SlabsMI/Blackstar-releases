@@ -1402,7 +1402,7 @@ export function rankCertLeaderboard(people) {
   }));
 }
 
-const CREW_PROGRESS_HIDDEN = new Set(["3", "4", "6", "10"]);
+const CREW_PROGRESS_HIDDEN = new Set(["5", "8", "4", "13"]);
 
 export function crewProgressVisible(person) {
   const digits = String(person?.number || "").replace(/\D/g, "").replace(/^0+/, "") || "";

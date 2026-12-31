@@ -13,10 +13,10 @@ import {
   optimisticToolPull, optimisticConsumableLogPull, optimisticLogEditPull, AUTO_SYNC_MS,
   jobsiteReport, costSummaryReport, compareMonthsReport, completedJobDetail, formatMoney, consumableLogCost, reportNameMatches,
   consumableNamesMatch, managerSessionExpired, managerWriteBody,
-} from "./logic.js?v=1.0.43";
-import { managerActive, renderManager, managerSheet, handleManagerEvent, handleToolScan, demoSnapshot } from "./manager.js?v=1.0.43";
+} from "./logic.js?v=1.0.44";
+import { managerActive, renderManager, managerSheet, handleManagerEvent, handleToolScan, demoSnapshot } from "./manager.js?v=1.0.44";
 
-const VERSION = "1.0.43";
+const VERSION = "1.0.44";
 const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "C", "0", "⌫"];
 const state = {
   screen: "signin",
@@ -131,9 +131,29 @@ async function readJson(response) {
     throw new Error("The warehouse returned something that was not JSON.");
   }
 }
+function sessionRejected(message) {
+  return /sign-in required|unauthorized|session expired|invalid session|please sign in/i.test(String(message || ""));
+}
+
+function rejectSavedSession() {
+  if (!state.session) return;
+  saveSession(null);
+  resetSignedOutState();
+  state.screen = "signin";
+  state.signInRole = "";
+  state.error = "Please sign in again";
+  state.banner = "";
+}
+
 async function apiPost(action, payload, session) {
   const data = await postBody(envelope(action, payload, session));
-  if (data && data.ok === false && !data.needsPin) throw new Error(data.error || "The warehouse rejected that.");
+  if (data && data.ok === false && !data.needsPin) {
+    if (session && sessionRejected(data.error)) {
+      rejectSavedSession();
+      render();
+    }
+    throw new Error(data.error || "The warehouse rejected that.");
+  }
   return data;
 }
 
@@ -171,7 +191,13 @@ async function apiPull({ sinceVersion, force } = {}) {
 async function apiWrite(action, payload, session) {
   const body = envelope(action, payload, session);
   body.respond = "sections";
-  return postBody(body);
+  const data = await postBody(body);
+  if (data && data.ok === false && session && sessionRejected(data.error)) {
+    rejectSavedSession();
+    render();
+    throw new Error(data.error || "The warehouse rejected that.");
+  }
+  return data;
 }
 
 function rememberVersion(data) {
@@ -1219,11 +1245,8 @@ async function managerPost(action, payload) {
   if (state.demoMode) return { ok: true, demo: true };
   const data = await postBody(managerWriteBody(action, payload, state.session?.managerToken));
   if (data && data.ok === false) {
-    if (/unauthorized|expired/i.test(String(data.error || ""))) {
-      saveSession(null);
-      resetSignedOutState();
-      state.screen = "signin";
-      state.error = "Manager session expired. Sign in again.";
+    if (sessionRejected(data.error)) {
+      rejectSavedSession();
       render();
     }
     throw new Error(data.error || "The warehouse rejected that.");
@@ -1238,7 +1261,13 @@ async function managerGet(action) {
   if (state.session?.managerToken) url.searchParams.set("managerToken", state.session.managerToken);
   const response = await fetchWithTimeout(url.toString(), { method: "GET", redirect: "follow" });
   const data = await readJson(response);
-  if (data && data.ok === false) throw new Error(data.error || "The warehouse rejected that.");
+  if (data && data.ok === false) {
+    if (sessionRejected(data.error)) {
+      rejectSavedSession();
+      render();
+    }
+    throw new Error(data.error || "The warehouse rejected that.");
+  }
   return data;
 }
 
