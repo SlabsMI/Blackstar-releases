@@ -999,10 +999,10 @@ function shiftMonth(year, month, delta) {
   return { y: nextYear, m: nextMonth };
 }
 
-function mondayOffset(iso) {
+function sundayOffset(iso) {
   const parts = isoParts(iso);
   if (!parts) return 0;
-  return (new Date(Date.UTC(parts.y, parts.m - 1, parts.d)).getUTCDay() + 6) % 7;
+  return new Date(Date.UTC(parts.y, parts.m - 1, parts.d)).getUTCDay();
 }
 
 function shortDay(iso) {
@@ -1017,7 +1017,7 @@ export function periodDateRange(type, today, offset = 0) {
   const shift = Number(offset) || 0;
   if (!parts || type === "all" || !type) return { type: "all", start: "", end: "", label: "All time" };
   if (type === "week") {
-    const start = addDaysIso(anchor, -mondayOffset(anchor) + shift * 7);
+    const start = addDaysIso(anchor, -sundayOffset(anchor) + shift * 7);
     const end = addDaysIso(start, 6);
     const startParts = isoParts(start);
     const endParts = isoParts(end);
