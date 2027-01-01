@@ -13,10 +13,11 @@ import {
   optimisticToolPull, optimisticConsumableLogPull, optimisticLogEditPull, AUTO_SYNC_MS,
   jobsiteReport, costSummaryReport, compareMonthsReport, completedJobDetail, formatMoney, consumableLogCost, reportNameMatches,
   consumableNamesMatch, managerSessionExpired, managerWriteBody,
-} from "./logic.js?v=1.0.46";
-import { managerActive, renderManager, managerSheet, handleManagerEvent, handleToolScan, demoSnapshot } from "./manager.js?v=1.0.46";
+  parseToolValues,
+} from "./logic.js?v=1.0.47";
+import { managerActive, renderManager, managerSheet, handleManagerEvent, handleToolScan, demoSnapshot } from "./manager.js?v=1.0.47";
 
-const VERSION = "1.0.46";
+const VERSION = "1.0.47";
 const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "C", "0", "⌫"];
 const state = {
   screen: "signin",
@@ -91,6 +92,11 @@ const state = {
   fleetVehicle: "",
   managerCerts: null,
   managerCertView: "people",
+  toolValues: null,
+  toolValuesError: "",
+  toolValueRow: "",
+  toolValueStatus: "All",
+  toolValueCategory: "All",
   showInactive: false,
   trainingLevel: "beginner",
   trainingOpen: "",
@@ -1240,6 +1246,7 @@ function managerCtx() {
     loadManagerRequests,
     loadFleet,
     loadManagerCerts,
+    loadToolValues,
     toggleCert,
     updateManagerRequest,
     openStockLog,
@@ -1249,6 +1256,45 @@ function managerCtx() {
     addFleetEntry,
     resetDemo,
   };
+}
+
+function loadToolValueCache() {
+  try {
+    const cached = JSON.parse(localStorage.getItem("blackstar.toolValues") || "null");
+    const parsed = parseToolValues(cached);
+    return parsed.ok ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+async function loadToolValues() {
+  if (!managerActive(state.session) || !state.session?.managerToken) return;
+  if (!state.toolValues) {
+    const cached = loadToolValueCache();
+    if (cached) state.toolValues = cached;
+  }
+  if (state.demoMode) {
+    state.toolValues = state.toolValues || { ok: true, toolValues: [], count: 0 };
+    state.toolValuesError = "";
+    return;
+  }
+  try {
+    const data = await postBody({ action: "toolValues", managerToken: state.session.managerToken });
+    const parsed = parseToolValues(data);
+    if (!parsed.ok) {
+      if (sessionRejected(parsed.error)) {
+        rejectSavedSession();
+        render();
+      }
+      throw new Error(parsed.error);
+    }
+    state.toolValues = parsed;
+    state.toolValuesError = "";
+    localStorage.setItem("blackstar.toolValues", JSON.stringify({ ok: true, count: parsed.count, toolValues: parsed.toolValues, syncedAt: parsed.syncedAt }));
+  } catch (error) {
+    state.toolValuesError = error.message || "Tool values are unavailable.";
+  }
 }
 
 async function managerPost(action, payload) {

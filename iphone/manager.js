@@ -1,7 +1,8 @@
 import {
   isWarehouse, isBroken, statusLabel, formatMoney, costSummaryReport, compareMonthsReport, jobsiteReport, completedJobDetail,
   localIsoDate, resolveToolScan, addToolToBasket, toolScanBlocked, consumableNamesMatch, canonicalConsumableName,
-} from "./logic.js?v=1.0.46";
+  warehouseValueReport, formatToolValueDate, toolValueKey,
+} from "./logic.js?v=1.0.47";
 
 const LAYOUTS = [
   "baseboard", "commercial_window_casing", "crown_molding", "door_hardware", "grab_bar_blocking",
@@ -48,7 +49,7 @@ function pageTitle(page) {
   return ({
     overview: "Overview", requests: "Requests", historyreq: "Request History", search: "Search", tools: "Tools",
     stock: "Stock", reorder: "Reorder", log: "Consumables Log", breakdown: "Warehouse Breakdown", toolhistory: "Tool History",
-    reports: "Jobsite Reports", fleet: "Fleet Management", certs: "Certifications", training: "Training Layouts", settings: "Settings & Sync",
+    reports: "Jobsite Reports", warehousevalue: "Warehouse Value", fleet: "Fleet Management", certs: "Certifications", training: "Training Layouts", settings: "Settings & Sync",
   })[page] || "Blackstar App";
 }
 
@@ -60,7 +61,7 @@ function drawer(ctx) {
   const { state, esc } = ctx;
   const groups = [
     ["Requests", [["requests", "Requests"], ["historyreq", "Request History"]]],
-    ["Warehouse", [["breakdown", "Warehouse Breakdown"], ["toolhistory", "Tool History"]]],
+    ["Warehouse", [["breakdown", "Warehouse Breakdown"], ["warehousevalue", "Warehouse Value"], ["toolhistory", "Tool History"]]],
     ["Warehouse Stock", [["stock", "Consumables"], ["reorder", "Reorder"], ["log", "Consumables Log"]]],
     ["Reports", [["reports", "Jobsite Reports"]]],
     ["Fleet", [["fleet", "Fleet Management"]]],
@@ -84,6 +85,7 @@ function pageBody(ctx, page) {
   if (page === "breakdown") return breakdownPage(ctx);
   if (page === "toolhistory") return historyPage(ctx);
   if (page === "reports") return ctx.reportCards();
+  if (page === "warehousevalue") return warehouseValuePage(ctx);
   if (page === "fleet") return fleetPage(ctx);
   if (page === "certs") return certsPage(ctx);
   if (page === "training") return trainingPage(ctx);
@@ -301,6 +303,63 @@ function historyPage(ctx) {
     ${rows.slice(0, 80).map((row) => `<article class="card"><div class="grow"><strong>${esc(row.toolName)}</strong><small>${esc(row.date)} · ${esc(row.toolCode)} · ${esc(row.jobsite)} · ${esc(row.employee)}</small></div></article>`).join("")}`;
 }
 
+function warehouseValuePage(ctx) {
+  const { state, esc } = ctx;
+  const rows = state.toolValues?.toolValues || [];
+  const report = warehouseValueReport(rows);
+  if (state.toolValueRow) return warehouseValueDetail(ctx, rows.find((row) => toolValueKey(row) === String(state.toolValueRow)));
+  const query = String(state.managerQuery || "").trim().toLowerCase();
+  const status = state.toolValueStatus || "All";
+  const category = state.toolValueCategory || "All";
+  const shown = rows.filter((row) => {
+    if (status !== "All" && row.status !== status) return false;
+    if (category !== "All" && row.category !== category) return false;
+    if (!query) return true;
+    return `${row.toolName} ${row.toolCode} ${row.category} ${row.status} ${row.jobsite} ${row.serial} ${row.brand} ${row.model}`.toLowerCase().includes(query);
+  });
+  const priceText = (row) => row.originalPrice == null ? "Not priced" : formatMoney(row.originalPrice);
+  return `${state.toolValuesError ? `<p class="danger" style="padding:8px 16px">${esc(state.toolValuesError)}</p>` : ""}
+    ${report.allUnpriced ? `<p class="help" style="padding:8px 16px">No prices entered yet. Add Original Price in the Tool Values tab of the Tool Tracker sheet and they'll total here.</p>` : ""}
+    <div class="kpi-grid">
+      <article class="kpi"><span>Total original value</span><strong>${esc(formatMoney(report.totalValue))}</strong></article>
+      <article class="kpi"><span>Tools priced</span><strong>${report.pricedCount} of ${report.toolCount}</strong></article>
+      <article class="kpi"><span>Unpriced</span><strong>${report.unpricedCount}</strong></article>
+    </div>
+    <h3 class="report-label">By status</h3>
+    <div class="kpi-grid">${report.byStatus.map((row) => `<button type="button" class="kpi ${status === row.status ? "on" : ""}" data-valuestatus="${esc(row.status)}"><span>${esc(row.label)}</span><strong>${esc(formatMoney(row.value))}</strong><small>${row.count} tools</small></button>`).join("")}</div>
+    <h3 class="report-label">By category</h3>
+    ${report.byCategory.map((row) => `<button type="button" class="report-row" data-valuecategory="${esc(row.category)}"><span><strong>${esc(row.category)}</strong><small>${row.count} tools · ${row.pricedCount} priced</small></span><b>${esc(formatMoney(row.value))}</b></button>`).join("") || `<p class="muted past-hint">No categories yet.</p>`}
+    <h3 class="report-label">Tools</h3>
+    <input class="search" data-managerquery value="${esc(state.managerQuery || "")}" placeholder="Search tools">
+    <p class="muted past-hint">${shown.length} shown</p>
+    ${shown.map((row) => `<button type="button" class="report-row" data-toolvalue="${esc(toolValueKey(row))}"><span><strong>${esc(row.toolName || "—")}</strong><small>${esc(row.toolCode || "—")} · ${esc(row.category)} · ${esc(row.status)}${row.jobsite ? ` · ${esc(row.jobsite)}` : ""}${row.purchaseDate ? ` · ${esc(formatToolValueDate(row.purchaseDate))}` : ""}</small></span><b>${esc(priceText(row))}</b></button>`).join("") || `<p class="muted past-hint">No tools match.</p>`}`;
+}
+
+function warehouseValueDetail(ctx, row) {
+  const { esc } = ctx;
+  if (!row) return `<button class="textbtn" data-act="manager-back">Back</button><p class="muted" style="padding:16px">Tool value not found.</p>`;
+  const price = row.originalPrice == null ? "Not priced" : formatMoney(row.originalPrice);
+  const source = /^https?:\/\//i.test(row.sourceUrl) ? `<a href="${esc(row.sourceUrl)}" target="_blank" rel="noreferrer">${esc(row.sourceUrl)}</a>` : esc(row.sourceUrl || "—");
+  return `<button class="textbtn" data-act="manager-back">Back</button>
+    <div class="report-head"><h2>${esc(row.toolName || "Tool")}</h2></div>
+    <p class="report-hero">${esc(price)}</p>
+    <div class="fact-grid">
+      <div><span>Code</span><b>${esc(row.toolCode || "—")}</b></div>
+      <div><span>Category</span><b>${esc(row.category || "—")}</b></div>
+      <div><span>Status</span><b>${esc(row.status || "—")}</b></div>
+      <div><span>Jobsite</span><b>${esc(row.jobsite || "—")}</b></div>
+      <div><span>Purchase date</span><b>${esc(formatToolValueDate(row.purchaseDate) || "—")}</b></div>
+      <div><span>Serial</span><b>${esc(row.serial || "—")}</b></div>
+      <div><span>Brand</span><b>${esc(row.brand || "—")}</b></div>
+      <div><span>Model</span><b>${esc(row.model || "—")}</b></div>
+      <div><span>Price basis</span><b>${esc(row.priceBasis || "—")}</b></div>
+    </div>
+    <h3 class="report-label">Source URL</h3>
+    <p class="past-hint">${source}</p>
+    <h3 class="report-label">Notes</h3>
+    <p class="past-hint">${esc(row.notes || "—")}</p>`;
+}
+
 function fleetPage(ctx) {
   const { state, esc } = ctx;
   const fleet = state.fleet || { vehicles: [] };
@@ -433,7 +492,7 @@ export function handleToolScan(ctx, raw) {
 
 export async function handleManagerEvent(ctx, event) {
   const { state } = ctx;
-  const el = event.target.closest("[data-managerpage],[data-overview],[data-managertool],[data-managerstock],[data-managerrequest],[data-toolstatus],[data-logdir],[data-reqfilter],[data-reqstatus],[data-fleet],[data-managercert],[data-certtoggle],[data-level],[data-layout],[data-editlog],[data-act],[data-grouptool]");
+  const el = event.target.closest("[data-managerpage],[data-overview],[data-managertool],[data-managerstock],[data-managerrequest],[data-toolstatus],[data-logdir],[data-reqfilter],[data-reqstatus],[data-fleet],[data-managercert],[data-certtoggle],[data-level],[data-layout],[data-editlog],[data-act],[data-grouptool],[data-toolvalue],[data-valuestatus],[data-valuecategory]");
   if (!el) return false;
   if (el.dataset.managerpage) {
     const page = el.dataset.managerpage;
@@ -442,6 +501,7 @@ export async function handleManagerEvent(ctx, event) {
     state.managerRequest = "";
     state.fleetVehicle = "";
     state.trainingOpen = "";
+    state.toolValueRow = "";
     if (page === "employee-view") ctx.switchEmployeeView();
     else if (page === "signout") ctx.signOut();
     else if (page === "updates") ctx.refresh();
@@ -449,6 +509,10 @@ export async function handleManagerEvent(ctx, event) {
     if (page === "requests" || page === "historyreq" || page === "overview") await ctx.loadManagerRequests();
     if (page === "fleet") await ctx.loadFleet();
     if (page === "certs") await ctx.loadManagerCerts();
+    if (page === "warehousevalue") {
+      ctx.render();
+      await ctx.loadToolValues();
+    }
     ctx.render();
     return true;
   }
@@ -468,7 +532,10 @@ export async function handleManagerEvent(ctx, event) {
   if (el.dataset.reqstatus) { await ctx.updateManagerRequest(el.dataset.reqstatus); return true; }
   const act = el.dataset.act;
   if (act === "manager-menu") { state.managerMenu = !state.managerMenu; ctx.render(); return true; }
-  if (act === "manager-back") { state.managerTool = ""; state.managerRequest = ""; state.fleetVehicle = ""; state.trainingOpen = ""; state.toolDraft = null; ctx.render(); return true; }
+  if (el.dataset.toolvalue) { state.toolValueRow = el.dataset.toolvalue; ctx.render(); return true; }
+  if (el.dataset.valuestatus) { state.toolValueStatus = state.toolValueStatus === el.dataset.valuestatus ? "All" : el.dataset.valuestatus; ctx.render(); return true; }
+  if (el.dataset.valuecategory) { state.toolValueCategory = state.toolValueCategory === el.dataset.valuecategory ? "All" : el.dataset.valuecategory; ctx.render(); return true; }
+  if (act === "manager-back") { state.managerTool = ""; state.managerRequest = ""; state.fleetVehicle = ""; state.trainingOpen = ""; state.toolValueRow = ""; state.toolDraft = null; ctx.render(); return true; }
   if (act === "tool-add") { state.managerTool = "new"; state.toolDraft = {}; ctx.render(); return true; }
   if (act === "tool-scan") { state.sheet = { kind: "tool-scan", step: "scan", error: "" }; ctx.render(); return true; }
   if (act === "tool-basket") { state.sheet = { kind: "tool-scan", step: "basket" }; ctx.render(); return true; }

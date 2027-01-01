@@ -103,6 +103,10 @@ import {
   canonicalConsumableName,
   consumableNamesMatch,
   managerWriteBody,
+  parseToolValues,
+  warehouseValueReport,
+  formatToolValueDate,
+  toolValueKey,
   editLogPayload,
   editLogError,
   logDateInput,
@@ -844,6 +848,31 @@ assert.equal(consumableNamesMatch("Titebond l Wood Glue", "Titebond I Wood Glue"
 assert.equal(resolveToolScan([{ toolCode: "DS1", toolName: "Saw", category: "MITER SAWS", jobsite: "Warehouse" }], "BLACKSTAR:CONSUMABLE:Tapcons").ok, false);
 assert.equal(addToolToBasket([], { id: "1", jobsite: "Broken" }).ok, false);
 assert.equal(addToolToBasket([{ id: "1" }], { id: "1", jobsite: "Warehouse" }).error, "That tool is already in the basket.");
+const blankValues = parseToolValues({ ok: true, count: 2, toolValues: [
+  { toolCode: "DS1", toolName: "Saw", category: "Saws", originalPrice: null, purchaseDate: "2026-03-04", status: "In Warehouse", jobsite: "Warehouse", sheetRow: 4 },
+  { toolCode: "DS1", toolName: "Saw spare", category: "Saws", originalPrice: "", purchaseDate: "2026-03-04T00:00:00Z", status: "Repair/Broken", jobsite: "Repair/Broken", sheetRow: 9 },
+] });
+assert.equal(blankValues.toolValues.length, 2);
+assert.equal(toolValueKey(blankValues.toolValues[0]), "4");
+assert.equal(toolValueKey(blankValues.toolValues[1]), "9");
+assert.equal(blankValues.toolValues[1].purchaseDate, "");
+assert.equal(formatToolValueDate("2026-03-04"), "3/4/2026");
+const blankReport = warehouseValueReport(blankValues.toolValues);
+assert.equal(blankReport.allUnpriced, true);
+assert.equal(blankReport.totalValue, 0);
+assert.equal(blankReport.unpricedCount, 2);
+assert.equal(blankReport.byStatus.find((row) => row.status === "Repair/Broken").count, 1);
+assert.equal(blankReport.byStatus.find((row) => row.status === "Missing").count, 0);
+const priced = warehouseValueReport([
+  { originalPrice: 10.1, status: "In Warehouse", category: "Saws" },
+  { originalPrice: 0.2, status: "Missing", category: "Saws" },
+  { originalPrice: null, status: "Repair/Broken", category: "Drills" },
+]);
+assert.equal(priced.totalValue, 10.3);
+assert.equal(priced.pricedCount, 2);
+assert.equal(priced.byStatus.find((row) => row.status === "Missing").value, 0.2);
+assert.equal(parseToolValues({ ok: false, error: "Manager sign-in required" }).ok, false);
+
 assert.equal(managerWriteBody("saveTool", { toolCode: "DS1" }, "mgr").managerToken, "mgr");
 assert.equal(Object.prototype.hasOwnProperty.call(managerWriteBody("employeeSaveTool", {}, ""), "managerToken"), false);
 
