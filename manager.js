@@ -2,7 +2,7 @@ import {
   isWarehouse, isBroken, statusLabel, formatMoney, costSummaryReport, compareMonthsReport, jobsiteReport, completedJobDetail,
   localIsoDate, resolveToolScan, addToolToBasket, toolScanBlocked, consumableNamesMatch, canonicalConsumableName,
   warehouseValueReport, formatToolValueDate, toolValueKey, formatUsageNumber, suggestedReorderPoint,
-} from "./logic.js?v=1.0.47";
+} from "./logic.js?v=1.0.48";
 
 const LAYOUTS = [
   "baseboard", "commercial_window_casing", "crown_molding", "door_hardware", "grab_bar_blocking",

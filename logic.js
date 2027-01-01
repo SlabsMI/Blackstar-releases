@@ -347,8 +347,11 @@ export function scanLogAllowsReturn(session) {
 
 export function scanLogMode(mode, session) {
   if (mode === "out") return "out";
+  if (mode === "in") return "in";
   if (mode === "return" && (!session || scanLogAllowsReturn(session))) return "return";
-  return "in";
+  const manager = session?.role === "manager" || session?.isManager === true;
+  const foreman = !manager && (session?.role === "foreman" || session?.isForeman === true);
+  return foreman ? "out" : "in";
 }
 
 export function scanLogDirection(mode, session) {
@@ -382,7 +385,7 @@ export function scanLogPayload(item, qty, mode, jobsite, employeeName, userNote,
 }
 
 export function emptyScanBatch() {
-  return { items: [], quantities: {}, mode: "in", jobsite: "", custom: "", note: "" };
+  return { items: [], quantities: {}, mode: "", jobsite: "", custom: "", note: "" };
 }
 
 export function scanCameraSheet(batch) {
@@ -416,7 +419,7 @@ export function preserveScanBatch(source) {
   return {
     items,
     quantities,
-    mode: batch.mode || "in",
+    mode: batch.mode || "",
     jobsite: batch.jobsite || "",
     custom: batch.custom || "",
     note: batch.note || "",
