@@ -14,10 +14,10 @@ import {
   jobsiteReport, costSummaryReport, compareMonthsReport, completedJobDetail, formatMoney, consumableLogCost, reportNameMatches,
   consumableNamesMatch, managerSessionExpired, managerWriteBody,
   parseToolValues, parseConsumableUsage,
-} from "./logic.js?v=1.0.47";
-import { managerActive, renderManager, managerSheet, handleManagerEvent, handleToolScan, demoSnapshot } from "./manager.js?v=1.0.47";
+} from "./logic.js?v=1.0.48";
+import { managerActive, renderManager, managerSheet, handleManagerEvent, handleToolScan, demoSnapshot } from "./manager.js?v=1.0.48";
 
-const VERSION = "1.0.47";
+const VERSION = "1.0.48";
 const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "C", "0", "⌫"];
 const state = {
   screen: "signin",
@@ -1035,12 +1035,13 @@ function sheetHtml() {
   if (sheet.kind === "checkout") {
     if (!sheet.tool) return "";
     const manager = managerActive(state.session);
-    return actionModal(esc(sheet.tool.toolName), "checkout", `
+    const moving = !isWarehouse(sheet.tool);
+    return actionModal(moving ? `Move ${esc(sheet.tool.toolName)}` : esc(sheet.tool.toolName), "checkout", `
       <p class="muted">${esc(sheet.tool.toolCode)}</p>
       ${jobsiteSelect(sheet.jobsite)}
       ${manager ? employeeSelect(sheet.employee || "") : ""}
       <input name="note" class="field" placeholder="Note (optional)" value="${esc(sheet.note || "")}">`,
-      `<button class="primary" type="submit" ${state.busy ? "disabled" : ""}>${state.busy ? "Saving…" : "Check Out Tool"}</button>`);
+      `<button class="primary" type="submit" ${state.busy ? "disabled" : ""}>${state.busy ? "Saving…" : moving ? "Move Tool" : "Check Out Tool"}</button>`);
   }
   if (sheet.kind === "return") {
     const tools = sheet.tools || [];
