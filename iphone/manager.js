@@ -1,7 +1,7 @@
 import {
   isWarehouse, isBroken, statusLabel, formatMoney, costSummaryReport, compareMonthsReport, jobsiteReport, completedJobDetail,
   localIsoDate, resolveToolScan, addToolToBasket, toolScanBlocked, consumableNamesMatch, canonicalConsumableName,
-} from "./logic.js?v=1.0.44";
+} from "./logic.js?v=1.0.45";
 
 const LAYOUTS = [
   "baseboard", "commercial_window_casing", "crown_molding", "door_hardware", "grab_bar_blocking",
@@ -378,10 +378,15 @@ export function managerSheet(ctx) {
   }
   if (sheet.step === "basket" || sheet.step === "assign") {
     const basket = state.toolBasket || [];
-    return `<div class="sheet"><form class="panel" data-form="tool-assign"><h2>${sheet.step === "assign" ? "Assign tools" : "Scanned tools"}</h2>
+    const assign = sheet.step === "assign";
+    return `<div class="sheet modal"><form class="panel modal-panel" data-form="tool-assign">
+      <div class="modal-head"><h2>${assign ? "Assign tools" : "Scanned tools"}</h2><button type="button" class="iconbtn" data-act="close-sheet" aria-label="Close">×</button></div>
+      <div class="modal-body">
       ${basket.map((tool) => `<article class="card"><div class="grow"><strong>${esc(tool.toolName)}</strong><small>${esc(tool.toolCode)} · ${esc(isWarehouse(tool) ? "Check out" : "Transfer")}</small></div><button class="textbtn" type="button" data-act="tool-basket-remove" data-id="${esc(tool.id)}">Remove</button></article>`).join("")}
-      ${sheet.step === "assign" ? `<label>Jobsite</label><input class="field" name="jobsite" value="${esc(sheet.jobsite || "")}"><label>Employee</label><input class="field" name="employee" value="${esc(sheet.employee || "")}"><button class="primary" type="submit">Save</button>` : `<button class="primary" type="button" data-act="tool-scan">Scan more</button><button class="primary" type="button" data-act="tool-assign">Assign</button>`}
-      <button class="textbtn" type="button" data-act="close-sheet">Close</button></form></div>`;
+      ${assign ? `<label>Jobsite</label><input class="field" name="jobsite" value="${esc(sheet.jobsite || "")}"><label>Employee</label><input class="field" name="employee" value="${esc(sheet.employee || "")}">` : ""}
+      </div>
+      <div class="modal-actions"><button class="textbtn" type="button" data-act="close-sheet">Cancel</button>${assign ? `<button class="primary" type="submit">Save</button>` : `<button class="primary" type="button" data-act="tool-scan">Scan more</button><button class="primary" type="button" data-act="tool-assign">Assign</button>`}</div>
+    </form></div>`;
   }
   return `<div class="sheet scan-sheet"><div class="panel scan-panel"><h2>Scan tool QR</h2>
     <div class="scan-viewfinder"><video id="scan-video" playsinline webkit-playsinline muted autoplay></video><div class="scan-frame" aria-hidden="true"></div></div>

@@ -13,10 +13,10 @@ import {
   optimisticToolPull, optimisticConsumableLogPull, optimisticLogEditPull, AUTO_SYNC_MS,
   jobsiteReport, costSummaryReport, compareMonthsReport, completedJobDetail, formatMoney, consumableLogCost, reportNameMatches,
   consumableNamesMatch, managerSessionExpired, managerWriteBody,
-} from "./logic.js?v=1.0.44";
-import { managerActive, renderManager, managerSheet, handleManagerEvent, handleToolScan, demoSnapshot } from "./manager.js?v=1.0.44";
+} from "./logic.js?v=1.0.45";
+import { managerActive, renderManager, managerSheet, handleManagerEvent, handleToolScan, demoSnapshot } from "./manager.js?v=1.0.45";
 
-const VERSION = "1.0.44";
+const VERSION = "1.0.45";
 const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "C", "0", "⌫"];
 const state = {
   screen: "signin",
@@ -995,30 +995,40 @@ function renderApp() {
   </nav>`;
 }
 
+function actionModal(title, form, body, primary) {
+  return `<div class="sheet modal"><form class="panel modal-panel" ${form ? `data-form="${form}"` : ""}>
+    <div class="modal-head"><h2>${title}</h2><button type="button" class="iconbtn" data-act="close-sheet" aria-label="Close">×</button></div>
+    <div class="modal-body">${body}</div>
+    <div class="modal-actions"><button class="textbtn" type="button" data-act="close-sheet">Cancel</button>${primary}</div>
+  </form></div>`;
+}
+
 function sheetHtml() {
   const sheet = state.sheet;
   if (!sheet) return "";
   if (sheet.kind === "checkout") {
     if (!sheet.tool) return "";
     const jobs = state.snapshot?.jobsites || [];
-    return `<div class="sheet"><form class="panel" data-form="checkout">
-      <h2>${esc(sheet.tool.toolName)}</h2>
+    return actionModal(esc(sheet.tool.toolName), "checkout", `
       <p class="muted">${esc(sheet.tool.toolCode)}</p>
       <label>Jobsite</label>
       <select name="jobsite" class="field">${jobs.map((name) => `<option ${sheet.jobsite === name ? "selected" : ""}>${esc(name)}</option>`).join("")}</select>
       <input name="custom" class="field" placeholder="Or type a new jobsite" value="${esc(sheet.custom || "")}">
-      <input name="note" class="field" placeholder="Note (optional)" value="${esc(sheet.note || "")}">
-      <button class="primary" type="submit" ${state.busy ? "disabled" : ""}>${state.busy ? "Saving…" : "Check Out Tool"}</button>
-      <button class="textbtn" type="button" data-act="close-sheet">Close</button>
-    </form></div>`;
+      <input name="note" class="field" placeholder="Note (optional)" value="${esc(sheet.note || "")}">`,
+      `<button class="primary" type="submit" ${state.busy ? "disabled" : ""}>${state.busy ? "Saving…" : "Check Out Tool"}</button>`);
+  }
+  if (sheet.kind === "return") {
+    const tools = sheet.tools || [];
+    const label = tools.length === 1 ? tools[0].toolName : `${tools.length} tools`;
+    return actionModal("Return", "", `<p>Return ${esc(label)} to the warehouse?</p>`, `<button class="primary" type="button" data-act="confirm-return" ${state.busy ? "disabled" : ""}>${state.busy ? "Saving…" : "Return"}</button>`);
   }
   if (sheet.kind === "use") {
     if (!sheet.item) return "";
     const jobs = state.snapshot?.jobsites || [];
-    return `<div class="sheet"><form class="panel" data-form="use">
-      <h2>${esc(sheet.item.name)}</h2>
+    const managerLog = managerActive(state.session);
+    return actionModal(esc(sheet.item.name || "Log transaction"), "use", `
       ${stockLabel(sheet.item.onHand, sheet.item.unit) ? `<div class="stock-fig"><span class="in-stock">In Stock</span><strong class="stock-count">${esc(stockLabel(sheet.item.onHand, sheet.item.unit))}</strong></div>` : ""}
-      <p class="muted">Unit: ${esc(assignedUnit(sheet.item.unit) || sheet.item.unit)}</p>
+      <p class="muted">Unit: ${esc(assignedUnit(sheet.item.unit) || sheet.item.unit || "")}</p>
       <div class="seg">
         <button type="button" data-targetmode="jobsite" class="${sheet.target !== "employee" ? "on" : ""}">Jobsite</button>
         <button type="button" data-targetmode="employee" class="${sheet.target === "employee" ? "on" : ""}">Employee refill</button>
@@ -1026,22 +1036,17 @@ function sheetHtml() {
       <label>Qty</label>
       <input name="qty" class="field" value="${esc(sheet.qty || "1")}">
       ${sheet.target === "employee" ? "" : `<select name="jobsite" class="field">${jobs.map((name) => `<option ${sheet.jobsite === name ? "selected" : ""}>${esc(name)}</option>`).join("")}</select><input name="custom" class="field" placeholder="Or type a new jobsite" value="${esc(sheet.custom || "")}">`}
-      <input name="note" class="field" placeholder="Note (optional)" value="${esc(sheet.note || "")}">
-      <button class="primary" type="submit" ${state.busy ? "disabled" : ""}>${state.busy ? "Saving…" : "Check Out"}</button>
-      <button class="textbtn" type="button" data-act="close-sheet">Close</button>
-    </form></div>`;
+      <input name="note" class="field" placeholder="Note (optional)" value="${esc(sheet.note || "")}">`,
+      `<button class="primary" type="submit" ${state.busy ? "disabled" : ""}>${state.busy ? "Saving…" : managerLog ? "Log transaction" : "Check Out"}</button>`);
   }
   if (sheet.kind === "batch-tools") {
     const jobs = state.snapshot?.jobsites || [];
-    return `<div class="sheet"><form class="panel" data-form="batch-tools">
-      <h2>${esc(sheet.title)}</h2>
+    return actionModal(esc(sheet.title), "batch-tools", `
       <label>Jobsite</label>
       <select name="jobsite" class="field">${jobs.map((name) => `<option ${sheet.jobsite === name ? "selected" : ""}>${esc(name)}</option>`).join("")}</select>
       <input name="custom" class="field" placeholder="Or type a new jobsite" value="${esc(sheet.custom || "")}">
-      <input name="note" class="field" placeholder="Note (optional)" value="${esc(sheet.note || "")}">
-      <button class="primary" type="submit" ${state.busy ? "disabled" : ""}>${state.busy ? "Saving…" : "Save"}</button>
-      <button class="textbtn" type="button" data-act="close-sheet">Close</button>
-    </form></div>`;
+      <input name="note" class="field" placeholder="Note (optional)" value="${esc(sheet.note || "")}">`,
+      `<button class="primary" type="submit" ${state.busy ? "disabled" : ""}>${state.busy ? "Saving…" : "Save"}</button>`);
   }
   if (sheet.kind === "batch-log") {
     const jobs = state.snapshot?.jobsites || [];
@@ -1347,8 +1352,19 @@ function openLogEdit(sheetRow) {
 async function returnManagerTool(id) {
   const tool = (state.snapshot?.tools || []).find((row) => row.id === id);
   if (!tool) return;
+  state.sheet = { kind: "return", tools: [tool], manager: true };
+  render();
+}
+
+async function confirmManagerReturn(tools) {
   try {
-    await managerPost("saveTool", { originalCode: tool.originalCode, sheetRow: tool.sheetRow, toolName: tool.toolName, toolCode: tool.toolCode, jobsite: "Warehouse", employee: "", notes: tool.notes, dateOfPurchase: tool.dateOfPurchase, serialNumber: tool.serialNumber });
+    if (tools.length === 1) {
+      const tool = tools[0];
+      await managerPost("saveTool", { originalCode: tool.originalCode, sheetRow: tool.sheetRow, toolName: tool.toolName, toolCode: tool.toolCode, jobsite: "Warehouse", employee: "", notes: tool.notes, dateOfPurchase: tool.dateOfPurchase, serialNumber: tool.serialNumber });
+    } else {
+      await managerPost("saveToolsBatch", { tools: tools.map((tool) => ({ originalCode: tool.originalCode, sheetRow: tool.sheetRow, toolName: tool.toolName, toolCode: tool.toolCode, jobsite: "Warehouse", employee: "", notes: tool.notes })) });
+    }
+    state.sheet = null;
     await refresh();
   } catch (error) {
     state.banner = error.message;
@@ -1359,17 +1375,13 @@ async function returnManagerTool(id) {
 async function batchManagerTools(mode) {
   const tools = (state.snapshot?.tools || []).filter((tool) => (state.managerSelected || []).includes(tool.id));
   if (!tools.length) return;
-  const jobsite = mode === "return" ? "Warehouse" : (prompt("Jobsite") || "");
-  if (mode !== "return" && !jobsite) return;
-  try {
-    const data = await managerPost("saveToolsBatch", { tools: tools.map((tool) => ({ originalCode: tool.originalCode, sheetRow: tool.sheetRow, toolName: tool.toolName, toolCode: tool.toolCode, jobsite, employee: mode === "return" ? "" : tool.employee, notes: tool.notes })) });
-    const failed = data.failedIndexes || [];
-    state.managerSelected = tools.filter((_, index) => failed.includes(index)).map((tool) => tool.id);
-    await refresh();
-  } catch (error) {
-    state.banner = error.message;
+  if (mode === "return") {
+    state.sheet = { kind: "return", tools, manager: true };
     render();
+    return;
   }
+  state.sheet = { kind: "batch-tools", mode: mode === "transfer" ? "transfer" : "checkout", manager: true, title: mode === "transfer" ? `Transfer ${tools.length} tools` : `Check out ${tools.length} tools`, jobsite: "", custom: "", note: "" };
+  render();
 }
 
 async function addFleetEntry() {
@@ -1402,6 +1414,24 @@ function render() {
     state.sheet.focusQty = false;
     queueMicrotask(focusScanQty);
   }
+  fitActionModal();
+}
+
+function fitActionModal() {
+  const modal = document.querySelector(".sheet.modal");
+  if (!modal) return;
+  const view = window.visualViewport;
+  if (!view) return;
+  modal.style.top = `${view.offsetTop}px`;
+  modal.style.height = `${view.height}px`;
+  modal.style.bottom = "auto";
+  const panel = modal.querySelector(".modal-panel");
+  if (panel) panel.style.maxHeight = `${Math.round(view.height * 0.85)}px`;
+}
+
+if (window.visualViewport) {
+  window.visualViewport.addEventListener("resize", fitActionModal);
+  window.visualViewport.addEventListener("scroll", fitActionModal);
 }
 
 let toastTimer = null;
@@ -1612,6 +1642,11 @@ document.addEventListener("change", (event) => {
 });
 
 document.addEventListener("click", async (event) => {
+  if (event.target.classList?.contains("sheet") && event.target.classList.contains("modal")) {
+    state.sheet = null;
+    render();
+    return;
+  }
   if (managerActive(state.session) && state.managerSelect && event.target.closest("[data-hold='manager-tool']") && !event.target.closest("button")) {
     const id = event.target.closest("[data-hold='manager-tool']").dataset.id;
     state.managerSelected = state.managerSelected.includes(id) ? state.managerSelected.filter((item) => item !== id) : [...state.managerSelected, id];
@@ -1808,7 +1843,17 @@ document.addEventListener("click", async (event) => {
     state.sheet = { kind: "batch-tools", mode: act === "batch-transfer" ? "transfer" : "checkout", title: act === "batch-transfer" ? `Transfer ${count} tools` : `Check out ${count} tools`, jobsite: "", custom: "", note: "" };
     render();
   }
-  if (act === "batch-return") returnBatchTools();
+  if (act === "batch-return") {
+    if (state.busy || !writeActionsEnabled(state.session)) return;
+    const tools = (state.snapshot?.tools || []).filter((tool) => state.selectedTools.includes(tool.id) && batchMineEligible(tool, state.session.name));
+    if (!tools.length) {
+      state.banner = "Select tools that are checked out to you.";
+      render();
+      return;
+    }
+    state.sheet = { kind: "return", tools };
+    render();
+  }
   if (act === "batch-log") {
     if (state.busy || !writeActionsEnabled(state.session)) return;
     const items = (state.snapshot?.consumables || []).filter((item) => state.selectedItems.includes(item.sheetRow));
@@ -1828,11 +1873,20 @@ document.addEventListener("click", async (event) => {
     if (state.busy || !writeActionsEnabled(state.session)) return;
     const tool = state.snapshot.tools.find((row) => row.id === el.dataset.id);
     if (!tool) return;
-    if (!confirm(`Return ${tool.toolName} to the warehouse?`)) return;
+    state.sheet = { kind: "return", tools: [tool] };
+    render();
+  }
+  if (act === "confirm-return") {
+    const tools = state.sheet?.tools || [];
+    if (!tools.length || state.busy) return;
+    if (state.sheet?.manager) { await confirmManagerReturn(tools); return; }
+    if (tools.length > 1) { await returnBatchTools(true); return; }
+    const tool = tools[0];
     const payload = returnPayload(tool);
     const previous = state.pull;
     state.busy = true;
     state.banner = "";
+    state.sheet = null;
     if (previous) applyPull(optimisticToolPull(previous, payload));
     render();
     try {
@@ -2018,7 +2072,7 @@ async function saveFleetVehicle(form) {
 
 document.addEventListener("submit", (event) => {
   const form = event.target;
-  if (form.dataset.form === "checkout" || form.dataset.form === "use" || form.dataset.form === "batch-tools" || form.dataset.form === "batch-log" || form.dataset.form === "edit-log" || form.dataset.form === "scan-batch") {
+  if (form.dataset.form === "checkout" || form.dataset.form === "use" || form.dataset.form === "batch-tools" || form.dataset.form === "batch-log" || form.dataset.form === "edit-log" || form.dataset.form === "scan-batch" || form.dataset.form === "tool-assign") {
     event.preventDefault();
     if (state.busy) return;
     if (form.dataset.form === "checkout") checkout(form);
@@ -2109,11 +2163,31 @@ async function saveBatchTools() {
     return;
   }
   const transfer = state.sheet.mode === "transfer";
-  const tools = (state.snapshot?.tools || []).filter((tool) => state.selectedTools.includes(tool.id))
-    .filter((tool) => transfer ? batchMineEligible(tool, state.session.name) : batchCheckoutEligible(tool));
+  const manager = !!state.sheet.manager;
+  const tools = manager
+    ? (state.snapshot?.tools || []).filter((tool) => (state.managerSelected || []).includes(tool.id))
+    : (state.snapshot?.tools || []).filter((tool) => state.selectedTools.includes(tool.id))
+      .filter((tool) => transfer ? batchMineEligible(tool, state.session.name) : batchCheckoutEligible(tool));
   if (!tools.length) {
     state.banner = transfer ? "Select tools that are checked out to you." : "None of the selected tools can be checked out.";
     render();
+    return;
+  }
+  if (manager) {
+    state.busy = true;
+    render();
+    try {
+      const data = await managerPost("saveToolsBatch", { tools: tools.map((tool) => ({ originalCode: tool.originalCode, sheetRow: tool.sheetRow, toolName: tool.toolName, toolCode: tool.toolCode, jobsite, employee: tool.employee, notes: note || tool.notes })) });
+      const failed = data.failedIndexes || [];
+      state.managerSelected = tools.filter((_, index) => failed.includes(index)).map((tool) => tool.id);
+      state.sheet = null;
+      await refresh();
+    } catch (error) {
+      state.banner = error.message;
+    } finally {
+      state.busy = false;
+      render();
+    }
     return;
   }
   const items = tools.map((tool) => checkoutPayload(tool, jobsite, state.session.name, note));
@@ -2172,7 +2246,7 @@ function finishToolBatch(data, attempted, previous) {
   showToast(batchToolsMessage(updated, attempted));
 }
 
-async function returnBatchTools() {
+async function returnBatchTools(confirmed) {
   if (state.busy || !writeActionsEnabled(state.session)) return;
   const tools = (state.snapshot?.tools || []).filter((tool) => state.selectedTools.includes(tool.id) && batchMineEligible(tool, state.session.name));
   if (!tools.length) {
@@ -2180,7 +2254,12 @@ async function returnBatchTools() {
     render();
     return;
   }
-  if (!confirm(`Return ${tools.length} tools to the warehouse?`)) return;
+  if (!confirmed) {
+    state.sheet = { kind: "return", tools };
+    render();
+    return;
+  }
+  state.sheet = null;
   const items = tools.map((tool) => returnPayload(tool));
   const previous = state.pull;
   const requestId = state.batchRequestId || crypto.randomUUID();
