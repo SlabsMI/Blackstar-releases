@@ -366,4 +366,14 @@ dialog::backdrop { background: rgba(15, 23, 42, 0.35); }
 .basket-bar { position: sticky; bottom: 0; display: flex; gap: 8px; align-items: center; margin: 8px 16px; padding: 8px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
 .layout-zoom { width: calc(100% - 32px); margin: 8px 16px; }
 .kpi.on { outline: 2px solid var(--gold); }
+.usage-label { display: block; margin: 8px 16px 4px; color: var(--muted); font-size: 13px; font-weight: 700; }
+.usage-toggle { display: flex; align-items: center; gap: 8px; margin: 4px 16px 8px; font-weight: 700; }
+.usage-row { align-items: flex-start; }
+.usage-rank { flex: 0 0 28px; font-weight: 800; color: var(--gold-title); }
+.usage-low { background: var(--warn-bg); }
+.usage-chart { display: flex; align-items: flex-end; gap: 3px; margin: 8px 16px 12px; min-height: 110px; }
+.usage-bar { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 4px; }
+.usage-bar i { display: block; width: 100%; background: var(--gold); border-radius: 4px 4px 0 0; }
+.usage-bar span, .usage-bar b { font-size: 9px; color: var(--muted); text-align: center; }
+.usage-bar b { color: var(--strong); }
 .manager-nav button { font-size: 11px; }

@@ -107,6 +107,9 @@ import {
   warehouseValueReport,
   formatToolValueDate,
   toolValueKey,
+  parseConsumableUsage,
+  formatUsageNumber,
+  suggestedReorderPoint,
   editLogPayload,
   editLogError,
   logDateInput,
@@ -872,6 +875,21 @@ assert.equal(priced.totalValue, 10.3);
 assert.equal(priced.pricedCount, 2);
 assert.equal(priced.byStatus.find((row) => row.status === "Missing").value, 0.2);
 assert.equal(parseToolValues({ ok: false, error: "Manager sign-in required" }).ok, false);
+const usage = parseConsumableUsage({
+  ok: true,
+  dataFrom: "2026-11-15",
+  monthsCovered: 1.2,
+  items: [
+    { name: "Glue", category: "Adhesives", unit: "bottle", totalUsed: 12.345, monthlyAvg: 2.2, entries: 4, lastUsed: "2026-12-20", onHand: 3, monthsOfStockLeft: 0.84, monthly: [{ month: "2026-12", used: 4, entries: 2 }] },
+    { name: "Tape", category: "Adhesives", unit: "roll", totalUsed: 0, monthlyAvg: null, entries: 0, lastUsed: "2026-12-20T00:00:00Z", onHand: null, monthsOfStockLeft: null, monthly: [] },
+  ],
+});
+assert.equal(usage.items[0].totalUsed, 12.35);
+assert.equal(usage.items[1].lastUsed, "");
+assert.equal(formatUsageNumber(usage.items[0].monthsOfStockLeft, 1), "0.8");
+assert.equal(formatUsageNumber(null), "-");
+assert.equal(suggestedReorderPoint(2.2), 3);
+assert.equal(parseConsumableUsage({ ok: false, error: "Manager sign-in required" }).ok, false);
 
 assert.equal(managerWriteBody("saveTool", { toolCode: "DS1" }, "mgr").managerToken, "mgr");
 assert.equal(Object.prototype.hasOwnProperty.call(managerWriteBody("employeeSaveTool", {}, ""), "managerToken"), false);

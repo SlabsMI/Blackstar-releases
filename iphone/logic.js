@@ -1918,6 +1918,72 @@ export function toolValueKey(row) {
   return String(row?.sheetRow || "");
 }
 
+function usageNumber(value) {
+  if (value == null || value === "") return null;
+  const amount = Number(value);
+  if (!Number.isFinite(amount)) return null;
+  return Math.round(amount * 100) / 100;
+}
+
+export function formatUsageNumber(value, digits = 2) {
+  if (value == null || value === "") return "-";
+  const amount = Number(value);
+  if (!Number.isFinite(amount)) return "-";
+  const rounded = Math.round(amount * (10 ** digits)) / (10 ** digits);
+  return String(rounded);
+}
+
+export function suggestedReorderPoint(monthlyAvg) {
+  if (monthlyAvg == null || monthlyAvg === "") return null;
+  const amount = Number(monthlyAvg);
+  if (!Number.isFinite(amount)) return null;
+  return Math.ceil(amount);
+}
+
+export function parseConsumableUsage(data) {
+  if (!data || data.ok !== true) {
+    return { ok: false, error: toolValueText(data?.error || data?.message) || "Consumable usage is unavailable.", items: [] };
+  }
+  const items = [];
+  for (const raw of Array.isArray(data.items) ? data.items : []) {
+    if (!raw || typeof raw !== "object") continue;
+    const monthly = (Array.isArray(raw.monthly) ? raw.monthly : []).map((row) => ({
+      month: toolValueText(row?.month),
+      used: usageNumber(row?.used) ?? 0,
+      entries: Number(row?.entries) || 0,
+    }));
+    items.push({
+      name: toolValueText(raw.name),
+      category: toolValueText(raw.category) || "Uncategorized",
+      unit: toolValueText(raw.unit),
+      totalUsed: usageNumber(raw.totalUsed) ?? 0,
+      monthlyAvg: usageNumber(raw.monthlyAvg),
+      entries: Number(raw.entries) || 0,
+      lastUsed: toolValueDate(raw.lastUsed),
+      onHand: usageNumber(raw.onHand),
+      monthsOfStockLeft: raw.monthsOfStockLeft == null || raw.monthsOfStockLeft === "" ? null : usageNumber(raw.monthsOfStockLeft),
+      monthly,
+      matched: raw.matched === true,
+    });
+  }
+  return {
+    ok: true,
+    from: toolValueDate(data.from),
+    to: toolValueDate(data.to),
+    dataFrom: toolValueDate(data.dataFrom),
+    dataTo: toolValueDate(data.dataTo),
+    averageFrom: toolValueDate(data.averageFrom),
+    averageTo: toolValueDate(data.averageTo),
+    monthsCovered: usageNumber(data.monthsCovered),
+    countedEntries: Number(data.countedEntries) || 0,
+    excludedEntries: Number(data.excludedEntries) || 0,
+    count: Number(data.count) || items.length,
+    items,
+    unmatched: Array.isArray(data.unmatched) ? data.unmatched : [],
+    warnings: Array.isArray(data.warnings) ? data.warnings.map((row) => toolValueText(row)).filter(Boolean) : [],
+  };
+}
+
 export function managerWriteBody(action, payload, managerToken) {
   const body = { action, payload: payload || {}, respond: "sections" };
   if (managerToken) body.managerToken = managerToken;
