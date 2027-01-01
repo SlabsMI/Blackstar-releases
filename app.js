@@ -13,10 +13,11 @@ import {
   optimisticToolPull, optimisticConsumableLogPull, optimisticLogEditPull, AUTO_SYNC_MS,
   jobsiteReport, costSummaryReport, compareMonthsReport, completedJobDetail, formatMoney, consumableLogCost, reportNameMatches,
   consumableNamesMatch, managerSessionExpired, managerWriteBody,
-} from "./logic.js?v=1.0.46";
-import { managerActive, renderManager, managerSheet, handleManagerEvent, handleToolScan, demoSnapshot } from "./manager.js?v=1.0.46";
+  parseToolValues, parseConsumableUsage,
+} from "./logic.js?v=1.0.47";
+import { managerActive, renderManager, managerSheet, handleManagerEvent, handleToolScan, demoSnapshot } from "./manager.js?v=1.0.47";
 
-const VERSION = "1.0.46";
+const VERSION = "1.0.47";
 const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "C", "0", "⌫"];
 const state = {
   screen: "signin",
@@ -91,6 +92,18 @@ const state = {
   fleetVehicle: "",
   managerCerts: null,
   managerCertView: "people",
+  toolValues: null,
+  toolValuesError: "",
+  toolValueRow: "",
+  toolValueStatus: "All",
+  toolValueCategory: "All",
+  consumableUsage: null,
+  consumableUsageError: "",
+  usageMonths: 12,
+  usageCategory: "All",
+  usageQuery: "",
+  hideUnused: true,
+  usageItem: "",
   showInactive: false,
   trainingLevel: "beginner",
   trainingOpen: "",
@@ -1240,6 +1253,8 @@ function managerCtx() {
     loadManagerRequests,
     loadFleet,
     loadManagerCerts,
+    loadToolValues,
+    loadConsumableUsage,
     toggleCert,
     updateManagerRequest,
     openStockLog,
@@ -1249,6 +1264,95 @@ function managerCtx() {
     addFleetEntry,
     resetDemo,
   };
+}
+
+function loadToolValueCache() {
+  try {
+    const cached = JSON.parse(localStorage.getItem("blackstar.toolValues") || "null");
+    const parsed = parseToolValues(cached);
+    return parsed.ok ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+async function loadToolValues() {
+  if (!managerActive(state.session) || !state.session?.managerToken) return;
+  if (!state.toolValues) {
+    const cached = loadToolValueCache();
+    if (cached) {
+      state.toolValues = cached;
+      render();
+    }
+  }
+  if (state.demoMode) {
+    state.toolValues = state.toolValues || { ok: true, toolValues: [], count: 0 };
+    state.toolValuesError = "";
+    return;
+  }
+  try {
+    const data = await postBody({ action: "toolValues", managerToken: state.session.managerToken });
+    const parsed = parseToolValues(data);
+    if (!parsed.ok) {
+      if (sessionRejected(parsed.error)) {
+        rejectSavedSession();
+        render();
+      }
+      throw new Error(parsed.error);
+    }
+    state.toolValues = parsed;
+    state.toolValuesError = "";
+    localStorage.setItem("blackstar.toolValues", JSON.stringify({ ok: true, count: parsed.count, toolValues: parsed.toolValues, syncedAt: parsed.syncedAt }));
+  } catch (error) {
+    state.toolValuesError = error.message || "Tool values are unavailable.";
+  }
+}
+
+function usageCacheKey(months) {
+  return `blackstar.consumableUsage.${months}`;
+}
+
+function loadUsageCache(months) {
+  try {
+    const cached = JSON.parse(localStorage.getItem(usageCacheKey(months)) || "null");
+    const parsed = parseConsumableUsage(cached);
+    return parsed.ok ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+async function loadConsumableUsage() {
+  if (!managerActive(state.session) || !state.session?.managerToken) return;
+  const months = [3, 6, 12].includes(Number(state.usageMonths)) ? Number(state.usageMonths) : 12;
+  state.usageMonths = months;
+  const cached = loadUsageCache(months);
+  if (cached) {
+    state.consumableUsage = cached;
+    render();
+  }
+  if (state.demoMode) {
+    state.consumableUsage = state.consumableUsage || { ok: true, items: [], monthsCovered: months };
+    state.consumableUsageError = "";
+    return;
+  }
+  try {
+    const data = await postBody({ action: "consumableUsage", managerToken: state.session.managerToken, months });
+    const parsed = parseConsumableUsage(data);
+    if (!parsed.ok) {
+      if (sessionRejected(parsed.error)) {
+        rejectSavedSession();
+        render();
+      }
+      throw new Error(parsed.error);
+    }
+    if (Number(state.usageMonths) !== months) return;
+    state.consumableUsage = parsed;
+    state.consumableUsageError = "";
+    localStorage.setItem(usageCacheKey(months), JSON.stringify(data));
+  } catch (error) {
+    state.consumableUsageError = error.message || "Consumable usage is unavailable.";
+  }
 }
 
 async function managerPost(action, payload) {
@@ -1656,6 +1760,15 @@ document.addEventListener("change", (event) => {
   if (event.target.dataset.autosync != null) state.autoSync = event.target.checked;
   if (event.target.dataset.showinactive != null) { state.showInactive = event.target.checked; render(); }
   if (event.target.dataset.syncinterval != null) state.syncInterval = Number(event.target.value) || 20;
+  if (event.target.dataset.usagemonths != null && managerActive(state.session)) {
+    state.usageMonths = Number(event.target.value) || 12;
+    state.usageItem = "";
+    state.consumableUsage = loadUsageCache(state.usageMonths);
+    render();
+    loadConsumableUsage().then(() => render());
+  }
+  if (event.target.dataset.usagecategory != null && managerActive(state.session)) { state.usageCategory = event.target.value || "All"; render(); }
+  if (event.target.dataset.hideunused != null && managerActive(state.session)) { state.hideUnused = event.target.checked; render(); }
 });
 
 document.addEventListener("click", async (event) => {
@@ -1995,6 +2108,14 @@ document.addEventListener("click", async (event) => {
 });
 
 document.addEventListener("input", (event) => {
+  if (event.target.dataset.usagequery != null && managerActive(state.session)) {
+    state.usageQuery = event.target.value;
+    const start = event.target.selectionStart;
+    render();
+    const again = document.querySelector("[data-usagequery]");
+    if (again) { again.focus(); again.setSelectionRange(start, start); }
+    return;
+  }
   if (event.target.dataset.managerquery != null) {
     state.managerQuery = event.target.value;
     const start = event.target.selectionStart;

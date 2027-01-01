@@ -1791,10 +1791,203 @@ export function managerSessionExpired(session, now = Date.now()) {
   return Number.isFinite(at) && at <= now;
 }
 
+const TOOL_VALUE_STATUSES = ["In Warehouse", "On Jobsite", "Assigned", "Repair/Broken", "Missing", "Unassigned", "Not in Tracker"];
+const TOOL_VALUE_STATUS_LABELS = {
+  "In Warehouse": "In warehouse",
+  "On Jobsite": "On jobsites",
+  Assigned: "Assigned",
+  "Repair/Broken": "Repair/Broken",
+  Missing: "Missing",
+  Unassigned: "Unassigned",
+  "Not in Tracker": "Not in Tracker",
+};
+
+function toolValueText(value) {
+  return value == null ? "" : String(value).trim();
+}
+
+export function toolValuePrice(value) {
+  if (value == null || value === "") return null;
+  const amount = typeof value === "number" ? value : Number(String(value).replace(/[$,]/g, ""));
+  if (!Number.isFinite(amount)) return null;
+  return Math.round(amount * 100) / 100;
+}
+
+export function toolValueDate(value) {
+  const text = toolValueText(value);
+  const match = text.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return "";
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const check = new Date(year, month - 1, day);
+  if (check.getFullYear() !== year || check.getMonth() !== month - 1 || check.getDate() !== day) return "";
+  return text;
+}
+
+export function formatToolValueDate(value) {
+  const text = toolValueDate(value);
+  if (!text) return "";
+  const [, year, month, day] = text.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  return `${Number(month)}/${Number(day)}/${year}`;
+}
+
+export function parseToolValues(data) {
+  if (!data || data.ok !== true) {
+    return { ok: false, error: toolValueText(data?.error || data?.message) || "Tool values are unavailable.", toolValues: [], count: 0 };
+  }
+  const rows = [];
+  for (const raw of Array.isArray(data.toolValues) ? data.toolValues : []) {
+    if (!raw || typeof raw !== "object") continue;
+    const status = TOOL_VALUE_STATUSES.includes(toolValueText(raw.status)) ? toolValueText(raw.status) : "Unassigned";
+    const basis = toolValueText(raw.priceBasis);
+    rows.push({
+      toolCode: toolValueText(raw.toolCode),
+      toolName: toolValueText(raw.toolName),
+      category: toolValueText(raw.category) || "Uncategorized",
+      serial: toolValueText(raw.serial),
+      brand: toolValueText(raw.brand),
+      model: toolValueText(raw.model),
+      originalPrice: toolValuePrice(raw.originalPrice),
+      purchaseDate: toolValueDate(raw.purchaseDate),
+      priceBasis: basis === "Exact model" || basis === "Close match" || basis === "Estimate" ? basis : "",
+      sourceUrl: toolValueText(raw.sourceUrl),
+      notes: toolValueText(raw.notes),
+      sheetRow: Number(raw.sheetRow) || 0,
+      trackerRow: Number(raw.trackerRow) || 0,
+      matched: raw.matched === true,
+      matchedBy: toolValueText(raw.matchedBy),
+      status,
+      jobsite: toolValueText(raw.jobsite),
+    });
+  }
+  return { ok: true, toolValues: rows, count: Number(data.count) || rows.length, syncedAt: toolValueText(data.syncedAt) };
+}
+
+function addCents(total, price) {
+  return total + Math.round(price * 100);
+}
+
+export function warehouseValueReport(rows) {
+  const list = rows || [];
+  let totalCents = 0;
+  let pricedCount = 0;
+  const byStatus = new Map();
+  const byCategory = new Map();
+  for (const row of list) {
+    const price = row.originalPrice;
+    if (price != null) {
+      pricedCount += 1;
+      totalCents = addCents(totalCents, price);
+    }
+    const status = byStatus.get(row.status) || { valueCents: 0, count: 0 };
+    status.count += 1;
+    if (price != null) status.valueCents = addCents(status.valueCents, price);
+    byStatus.set(row.status, status);
+    const category = byCategory.get(row.category) || { count: 0, pricedCount: 0, valueCents: 0 };
+    category.count += 1;
+    if (price != null) {
+      category.pricedCount += 1;
+      category.valueCents = addCents(category.valueCents, price);
+    }
+    byCategory.set(row.category, category);
+  }
+  const statuses = TOOL_VALUE_STATUSES.filter((status) => byStatus.has(status) || ["In Warehouse", "On Jobsite", "Assigned", "Repair/Broken", "Missing"].includes(status));
+  return {
+    totalValue: totalCents / 100,
+    pricedCount,
+    unpricedCount: list.length - pricedCount,
+    toolCount: list.length,
+    allUnpriced: list.length > 0 && pricedCount === 0,
+    byStatus: statuses.map((status) => ({
+      status,
+      label: TOOL_VALUE_STATUS_LABELS[status] || status,
+      value: (byStatus.get(status)?.valueCents || 0) / 100,
+      count: byStatus.get(status)?.count || 0,
+    })),
+    byCategory: [...byCategory.entries()].map(([category, row]) => ({
+      category,
+      count: row.count,
+      pricedCount: row.pricedCount,
+      value: row.valueCents / 100,
+    })).sort((a, b) => b.value - a.value || a.category.localeCompare(b.category)),
+  };
+}
+
+export function toolValueKey(row) {
+  return String(row?.sheetRow || "");
+}
+
+function usageNumber(value) {
+  if (value == null || value === "") return null;
+  const amount = Number(value);
+  if (!Number.isFinite(amount)) return null;
+  return Math.round(amount * 100) / 100;
+}
+
+export function formatUsageNumber(value, digits = 2) {
+  if (value == null || value === "") return "-";
+  const amount = Number(value);
+  if (!Number.isFinite(amount)) return "-";
+  const rounded = Math.round(amount * (10 ** digits)) / (10 ** digits);
+  return String(rounded);
+}
+
+export function suggestedReorderPoint(monthlyAvg) {
+  if (monthlyAvg == null || monthlyAvg === "") return null;
+  const amount = Number(monthlyAvg);
+  if (!Number.isFinite(amount)) return null;
+  return Math.ceil(amount);
+}
+
+export function parseConsumableUsage(data) {
+  if (!data || data.ok !== true) {
+    return { ok: false, error: toolValueText(data?.error || data?.message) || "Consumable usage is unavailable.", items: [] };
+  }
+  const items = [];
+  for (const raw of Array.isArray(data.items) ? data.items : []) {
+    if (!raw || typeof raw !== "object") continue;
+    const monthly = (Array.isArray(raw.monthly) ? raw.monthly : []).map((row) => ({
+      month: toolValueText(row?.month),
+      used: usageNumber(row?.used) ?? 0,
+      entries: Number(row?.entries) || 0,
+    }));
+    items.push({
+      name: toolValueText(raw.name),
+      category: toolValueText(raw.category) || "Uncategorized",
+      unit: toolValueText(raw.unit),
+      totalUsed: usageNumber(raw.totalUsed) ?? 0,
+      monthlyAvg: usageNumber(raw.monthlyAvg),
+      entries: Number(raw.entries) || 0,
+      lastUsed: toolValueDate(raw.lastUsed),
+      onHand: usageNumber(raw.onHand),
+      monthsOfStockLeft: raw.monthsOfStockLeft == null || raw.monthsOfStockLeft === "" ? null : usageNumber(raw.monthsOfStockLeft),
+      monthly,
+      matched: raw.matched === true,
+    });
+  }
+  return {
+    ok: true,
+    from: toolValueDate(data.from),
+    to: toolValueDate(data.to),
+    dataFrom: toolValueDate(data.dataFrom),
+    dataTo: toolValueDate(data.dataTo),
+    averageFrom: toolValueDate(data.averageFrom),
+    averageTo: toolValueDate(data.averageTo),
+    monthsCovered: usageNumber(data.monthsCovered),
+    countedEntries: Number(data.countedEntries) || 0,
+    excludedEntries: Number(data.excludedEntries) || 0,
+    count: Number(data.count) || items.length,
+    items,
+    unmatched: Array.isArray(data.unmatched) ? data.unmatched : [],
+    warnings: Array.isArray(data.warnings) ? data.warnings.map((row) => toolValueText(row)).filter(Boolean) : [],
+  };
+}
+
 export function managerWriteBody(action, payload, managerToken) {
   const body = { action, payload: payload || {}, respond: "sections" };
   if (managerToken) body.managerToken = managerToken;
   return body;
 }
 
-export { WEB_APP_URL, SEP, INVALID };
+export { WEB_APP_URL, SEP, INVALID, TOOL_VALUE_STATUSES };
