@@ -1,7 +1,7 @@
 import {
   isWarehouse, isBroken, statusLabel, formatMoney, costSummaryReport, compareMonthsReport, jobsiteReport, completedJobDetail,
   localIsoDate, resolveToolScan, addToolToBasket, toolScanBlocked, consumableNamesMatch, canonicalConsumableName,
-} from "./logic.js?v=1.0.45";
+} from "./logic.js?v=1.0.46";
 
 const LAYOUTS = [
   "baseboard", "commercial_window_casing", "crown_molding", "door_hardware", "grab_bar_blocking",
@@ -366,6 +366,20 @@ function settingsPage(ctx) {
   </div>`;
 }
 
+function jobsiteSelect(ctx, selected) {
+  const { state, esc } = ctx;
+  const jobs = state.snapshot?.jobsites || [];
+  const names = selected && !jobs.includes(selected) ? [selected, ...jobs] : jobs;
+  return `<label>Jobsite</label><select name="jobsite" class="field">${names.map((name) => `<option ${selected === name ? "selected" : ""}>${esc(name)}</option>`).join("")}</select>`;
+}
+
+function employeeSelect(ctx, selected) {
+  const { state, esc } = ctx;
+  const names = [...new Set((state.snapshot?.roster || []).filter((person) => person.active !== false && person.name).map((person) => person.name))];
+  if (selected && !names.includes(selected)) names.unshift(selected);
+  return `<label>Employee</label><select name="employee" class="field"><option value="" ${!selected ? "selected" : ""}>Choose employee</option>${names.map((name) => `<option ${selected === name ? "selected" : ""}>${esc(name)}</option>`).join("")}</select>`;
+}
+
 export function managerSheet(ctx) {
   const { state, esc } = ctx;
   const sheet = state.sheet;
@@ -383,7 +397,7 @@ export function managerSheet(ctx) {
       <div class="modal-head"><h2>${assign ? "Assign tools" : "Scanned tools"}</h2><button type="button" class="iconbtn" data-act="close-sheet" aria-label="Close">×</button></div>
       <div class="modal-body">
       ${basket.map((tool) => `<article class="card"><div class="grow"><strong>${esc(tool.toolName)}</strong><small>${esc(tool.toolCode)} · ${esc(isWarehouse(tool) ? "Check out" : "Transfer")}</small></div><button class="textbtn" type="button" data-act="tool-basket-remove" data-id="${esc(tool.id)}">Remove</button></article>`).join("")}
-      ${assign ? `<label>Jobsite</label><input class="field" name="jobsite" value="${esc(sheet.jobsite || "")}"><label>Employee</label><input class="field" name="employee" value="${esc(sheet.employee || "")}">` : ""}
+      ${assign ? `${jobsiteSelect(ctx, sheet.jobsite)}${employeeSelect(ctx, sheet.employee)}` : ""}
       </div>
       <div class="modal-actions"><button class="textbtn" type="button" data-act="close-sheet">Cancel</button>${assign ? `<button class="primary" type="submit">Save</button>` : `<button class="primary" type="button" data-act="tool-scan">Scan more</button><button class="primary" type="button" data-act="tool-assign">Assign</button>`}</div>
     </form></div>`;

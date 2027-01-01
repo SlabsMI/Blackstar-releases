@@ -13,10 +13,10 @@ import {
   optimisticToolPull, optimisticConsumableLogPull, optimisticLogEditPull, AUTO_SYNC_MS,
   jobsiteReport, costSummaryReport, compareMonthsReport, completedJobDetail, formatMoney, consumableLogCost, reportNameMatches,
   consumableNamesMatch, managerSessionExpired, managerWriteBody,
-} from "./logic.js?v=1.0.45";
-import { managerActive, renderManager, managerSheet, handleManagerEvent, handleToolScan, demoSnapshot } from "./manager.js?v=1.0.45";
+} from "./logic.js?v=1.0.46";
+import { managerActive, renderManager, managerSheet, handleManagerEvent, handleToolScan, demoSnapshot } from "./manager.js?v=1.0.46";
 
-const VERSION = "1.0.45";
+const VERSION = "1.0.46";
 const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "C", "0", "⌫"];
 const state = {
   screen: "signin",
@@ -995,6 +995,19 @@ function renderApp() {
   </nav>`;
 }
 
+function jobsiteSelect(selected, optional) {
+  const jobs = state.snapshot?.jobsites || [];
+  const names = selected && !jobs.includes(selected) ? [selected, ...jobs] : jobs;
+  const blank = optional ? `<option value="" ${!selected ? "selected" : ""}>None</option>` : "";
+  return `<label>Jobsite</label><select name="jobsite" class="field">${blank}${names.map((name) => `<option ${selected === name ? "selected" : ""}>${esc(name)}</option>`).join("")}</select>`;
+}
+
+function employeeSelect(selected) {
+  const names = [...new Set((state.snapshot?.roster || []).filter((person) => person.active !== false && person.name).map((person) => person.name))];
+  if (selected && !names.includes(selected)) names.unshift(selected);
+  return `<label>Employee</label><select name="employee" class="field"><option value="" ${!selected ? "selected" : ""}>Choose employee</option>${names.map((name) => `<option ${selected === name ? "selected" : ""}>${esc(name)}</option>`).join("")}</select>`;
+}
+
 function actionModal(title, form, body, primary) {
   return `<div class="sheet modal"><form class="panel modal-panel" ${form ? `data-form="${form}"` : ""}>
     <div class="modal-head"><h2>${title}</h2><button type="button" class="iconbtn" data-act="close-sheet" aria-label="Close">×</button></div>
@@ -1008,12 +1021,11 @@ function sheetHtml() {
   if (!sheet) return "";
   if (sheet.kind === "checkout") {
     if (!sheet.tool) return "";
-    const jobs = state.snapshot?.jobsites || [];
+    const manager = managerActive(state.session);
     return actionModal(esc(sheet.tool.toolName), "checkout", `
       <p class="muted">${esc(sheet.tool.toolCode)}</p>
-      <label>Jobsite</label>
-      <select name="jobsite" class="field">${jobs.map((name) => `<option ${sheet.jobsite === name ? "selected" : ""}>${esc(name)}</option>`).join("")}</select>
-      <input name="custom" class="field" placeholder="Or type a new jobsite" value="${esc(sheet.custom || "")}">
+      ${jobsiteSelect(sheet.jobsite)}
+      ${manager ? employeeSelect(sheet.employee || "") : ""}
       <input name="note" class="field" placeholder="Note (optional)" value="${esc(sheet.note || "")}">`,
       `<button class="primary" type="submit" ${state.busy ? "disabled" : ""}>${state.busy ? "Saving…" : "Check Out Tool"}</button>`);
   }
@@ -1024,7 +1036,6 @@ function sheetHtml() {
   }
   if (sheet.kind === "use") {
     if (!sheet.item) return "";
-    const jobs = state.snapshot?.jobsites || [];
     const managerLog = managerActive(state.session);
     return actionModal(esc(sheet.item.name || "Log transaction"), "use", `
       ${stockLabel(sheet.item.onHand, sheet.item.unit) ? `<div class="stock-fig"><span class="in-stock">In Stock</span><strong class="stock-count">${esc(stockLabel(sheet.item.onHand, sheet.item.unit))}</strong></div>` : ""}
@@ -1035,21 +1046,19 @@ function sheetHtml() {
       </div>
       <label>Qty</label>
       <input name="qty" class="field" value="${esc(sheet.qty || "1")}">
-      ${sheet.target === "employee" ? "" : `<select name="jobsite" class="field">${jobs.map((name) => `<option ${sheet.jobsite === name ? "selected" : ""}>${esc(name)}</option>`).join("")}</select><input name="custom" class="field" placeholder="Or type a new jobsite" value="${esc(sheet.custom || "")}">`}
+      ${sheet.target === "employee" ? "" : jobsiteSelect(sheet.jobsite)}
+      ${managerLog ? employeeSelect(sheet.employee || "") : ""}
       <input name="note" class="field" placeholder="Note (optional)" value="${esc(sheet.note || "")}">`,
       `<button class="primary" type="submit" ${state.busy ? "disabled" : ""}>${state.busy ? "Saving…" : managerLog ? "Log transaction" : "Check Out"}</button>`);
   }
   if (sheet.kind === "batch-tools") {
-    const jobs = state.snapshot?.jobsites || [];
     return actionModal(esc(sheet.title), "batch-tools", `
-      <label>Jobsite</label>
-      <select name="jobsite" class="field">${jobs.map((name) => `<option ${sheet.jobsite === name ? "selected" : ""}>${esc(name)}</option>`).join("")}</select>
-      <input name="custom" class="field" placeholder="Or type a new jobsite" value="${esc(sheet.custom || "")}">
+      ${jobsiteSelect(sheet.jobsite)}
+      ${sheet.manager ? employeeSelect(sheet.employee || "") : ""}
       <input name="note" class="field" placeholder="Note (optional)" value="${esc(sheet.note || "")}">`,
       `<button class="primary" type="submit" ${state.busy ? "disabled" : ""}>${state.busy ? "Saving…" : "Save"}</button>`);
   }
   if (sheet.kind === "batch-log") {
-    const jobs = state.snapshot?.jobsites || [];
     const rows = (sheet.items || []).map((item) => {
       const unit = assignedUnit(item.unit) || item.unit;
       const qty = sheet.quantities?.[item.sheetRow] ?? "1";
@@ -1058,9 +1067,7 @@ function sheetHtml() {
     return `<div class="sheet"><form class="panel" data-form="batch-log">
       <h2>Log ${(sheet.items || []).length} consumables</h2>
       ${rows}
-      <label>Jobsite</label>
-      <select name="jobsite" class="field">${jobs.map((name) => `<option ${sheet.jobsite === name ? "selected" : ""}>${esc(name)}</option>`).join("")}</select>
-      <input name="custom" class="field" placeholder="Or type a new jobsite" value="${esc(sheet.custom || "")}">
+      ${jobsiteSelect(sheet.jobsite)}
       <input name="note" class="field" placeholder="Note (optional)" value="${esc(sheet.note || "")}">
       <button class="primary" type="submit" ${state.busy ? "disabled" : ""}>${state.busy ? "Saving…" : "Log Selected"}</button>
       <button class="textbtn" type="button" data-act="close-sheet">Close</button>
@@ -1109,9 +1116,7 @@ function sheetHtml() {
   if (sheet.kind === "scan-batch") {
     if (!canScanConsumableQr(state.session)) return "";
     const mode = scanLogMode(sheet.mode, state.session);
-    const jobs = state.snapshot?.jobsites || [];
     const optionalSite = !scanLogJobsiteRequired(mode, state.session);
-    const jobOptions = `${optionalSite ? `<option value="" ${!sheet.jobsite ? "selected" : ""}>None</option>` : ""}${jobs.map((name) => `<option ${sheet.jobsite === name ? "selected" : ""}>${esc(name)}</option>`).join("")}`;
     const items = sheet.items || [];
     const rows = items.map((item) => {
       const unit = assignedUnit(item.unit) || item.unit;
@@ -1133,8 +1138,8 @@ function sheetHtml() {
         <button type="button" data-scanmode="out" class="${mode === "out" ? "on" : ""}">Check Out</button>
         ${scanLogAllowsReturn(state.session) ? `<button type="button" data-scanmode="return" class="${mode === "return" ? "on" : ""}">Return</button>` : ""}
       </div>
-      <select name="jobsite" class="field">${jobOptions}</select>
-      <input name="custom" class="field" placeholder="Or type a new jobsite" value="${esc(sheet.custom || "")}">
+      ${jobsiteSelect(sheet.jobsite, optionalSite)}
+      ${managerActive(state.session) ? employeeSelect(sheet.employee || "") : ""}
       <input name="note" class="field" placeholder="Note (optional)" value="${esc(sheet.note || "")}">
       ${rows || `<p class="muted">No items in this batch.</p>`}
       ${sheet.progress ? `<p class="muted">${esc(sheet.progress)}</p>` : ""}
@@ -1207,7 +1212,7 @@ function settingsHtml() {
 }
 
 function captureOpenForm() {
-  const form = document.querySelector("form[data-form='checkout'], form[data-form='use'], form[data-form='batch-tools'], form[data-form='batch-log'], form[data-form='edit-log'], form[data-form='scan-batch']");
+  const form = document.querySelector("form[data-form='checkout'], form[data-form='use'], form[data-form='batch-tools'], form[data-form='batch-log'], form[data-form='edit-log'], form[data-form='scan-batch'], form[data-form='tool-assign']");
   if (!form || !state.sheet) return;
   if (form.jobsite) state.sheet.jobsite = form.jobsite.value;
   if (form.custom) state.sheet.custom = form.custom.value;
@@ -1554,7 +1559,7 @@ async function checkout(form) {
   captureOpenForm();
   const tool = state.sheet?.tool;
   if (!tool) return;
-  const jobsite = (state.sheet.custom || "").trim() || state.sheet.jobsite || "";
+  const jobsite = state.sheet.jobsite || "";
   const note = state.sheet.note || "";
   const error = jobsiteError(jobsite);
   if (error) {
@@ -1562,7 +1567,13 @@ async function checkout(form) {
     render();
     return;
   }
-  const payload = checkoutPayload(tool, jobsite, state.session.name, note);
+  const employee = managerActive(state.session) ? (state.sheet.employee || "") : state.session.name;
+  if (managerActive(state.session) && !employee) {
+    state.banner = "Choose an employee.";
+    render();
+    return;
+  }
+  const payload = checkoutPayload(tool, jobsite, employee, note);
   const previous = state.pull;
   const openSheet = state.sheet;
   state.busy = true;
@@ -1599,7 +1610,7 @@ async function useItem(form) {
     return;
   }
   const target = state.sheet.target === "employee" ? "employee" : "jobsite";
-  const jobsite = target === "jobsite" ? ((state.sheet.custom || "").trim() || state.sheet.jobsite || "") : "";
+  const jobsite = target === "jobsite" ? (state.sheet.jobsite || "") : "";
   const note = state.sheet.note || "";
   if (target === "jobsite") {
     const error = jobsiteError(jobsite);
@@ -1609,7 +1620,13 @@ async function useItem(form) {
       return;
     }
   }
-  const payload = logPayload(item, qty, target, jobsite, state.session.name, note, todaySheetDate());
+  const employee = managerActive(state.session) ? (state.sheet.employee || "") : state.session.name;
+  if (managerActive(state.session) && !employee) {
+    state.banner = "Choose an employee.";
+    render();
+    return;
+  }
+  const payload = logPayload(item, qty, target, jobsite, employee, note, todaySheetDate());
   const previous = state.pull;
   const openSheet = state.sheet;
   state.busy = true;
@@ -2154,7 +2171,7 @@ document.addEventListener("contextmenu", (event) => {
 async function saveBatchTools() {
   if (state.busy || !writeActionsEnabled(state.session)) return;
   captureOpenForm();
-  const jobsite = (state.sheet.custom || "").trim() || state.sheet.jobsite || "";
+  const jobsite = state.sheet.jobsite || "";
   const note = state.sheet.note || "";
   const error = jobsiteError(jobsite);
   if (error) {
@@ -2164,6 +2181,11 @@ async function saveBatchTools() {
   }
   const transfer = state.sheet.mode === "transfer";
   const manager = !!state.sheet.manager;
+  if (manager && !(state.sheet.employee || "").trim()) {
+    state.banner = "Choose an employee.";
+    render();
+    return;
+  }
   const tools = manager
     ? (state.snapshot?.tools || []).filter((tool) => (state.managerSelected || []).includes(tool.id))
     : (state.snapshot?.tools || []).filter((tool) => state.selectedTools.includes(tool.id))
@@ -2177,7 +2199,7 @@ async function saveBatchTools() {
     state.busy = true;
     render();
     try {
-      const data = await managerPost("saveToolsBatch", { tools: tools.map((tool) => ({ originalCode: tool.originalCode, sheetRow: tool.sheetRow, toolName: tool.toolName, toolCode: tool.toolCode, jobsite, employee: tool.employee, notes: note || tool.notes })) });
+      const data = await managerPost("saveToolsBatch", { tools: tools.map((tool) => ({ originalCode: tool.originalCode, sheetRow: tool.sheetRow, toolName: tool.toolName, toolCode: tool.toolCode, jobsite, employee: state.sheet.employee, notes: note || tool.notes })) });
       const failed = data.failedIndexes || [];
       state.managerSelected = tools.filter((_, index) => failed.includes(index)).map((tool) => tool.id);
       state.sheet = null;
@@ -2301,7 +2323,7 @@ async function logBatchItems() {
   captureOpenForm();
   const items = state.sheet.items || [];
   const quantities = state.sheet.quantities || {};
-  const jobsite = (state.sheet.custom || "").trim() || state.sheet.jobsite || "";
+  const jobsite = state.sheet.jobsite || "";
   const note = state.sheet.note || "";
   const error = jobsiteError(jobsite);
   if (error) {
@@ -2606,7 +2628,7 @@ async function submitScanBatch() {
     return;
   }
   const items = state.sheet.items || [];
-  const payloads = scanBatchPayloads(state.sheet, state.session.name, todaySheetDate(), state.session);
+  const payloads = scanBatchPayloads(state.sheet, managerActive(state.session) ? (state.sheet.employee || state.session.name) : state.session.name, todaySheetDate(), state.session);
   const previous = state.pull;
   const requestId = state.sheet.requestId || crypto.randomUUID();
   state.sheet.requestId = requestId;
